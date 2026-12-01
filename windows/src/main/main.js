@@ -74,6 +74,7 @@ app.on('child-process-gone', (event, details) => {
 })
 
 let watchdogWorker = null
+let watchdogStatusInterval = null
 
 function initWatchdog() {
   try {
@@ -113,7 +114,11 @@ function initWatchdog() {
     watchdogWorker.postMessage({ type: 'watchdog-start' })
     
     // 定期发送状态到 watchdog
-    setInterval(() => {
+    if (watchdogStatusInterval) {
+      clearInterval(watchdogStatusInterval)
+      watchdogStatusInterval = null
+    }
+    watchdogStatusInterval = setInterval(() => {
       if (watchdogWorker) {
         const status = getConnectionHealthStatus()
         watchdogWorker.postMessage({
@@ -123,6 +128,9 @@ function initWatchdog() {
         })
       }
     }, 5000)
+    if (typeof watchdogStatusInterval.unref === 'function') {
+      watchdogStatusInterval.unref()
+    }
     
     logger.info('Watchdog 监控已启动')
   } catch (e) {
@@ -175,6 +183,10 @@ function handleWatchdogRecovery(msg) {
 }
 
 function stopWatchdog() {
+  if (watchdogStatusInterval) {
+    clearInterval(watchdogStatusInterval)
+    watchdogStatusInterval = null
+  }
   if (watchdogWorker) {
     watchdogWorker.postMessage({ type: 'watchdog-stop' })
     setTimeout(() => {

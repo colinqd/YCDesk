@@ -14,7 +14,7 @@ let failedAttempts = 0
 let lockoutUntil = 0
 
 function setPassword(password) {
-  if (!password || password.length < 4) {
+  if (!password || typeof password !== 'string' || password.length < 4) {
     return { success: false, error: '密码长度至少4位' }
   }
   connectionPassword = password
@@ -56,45 +56,75 @@ function verifyPassword(password) {
   const pwdBuf = Buffer.from(password, 'utf8')
   const targetBuf = Buffer.from(connectionPassword, 'utf8')
 
-  // timingSafeEqual 要求两个 Buffer 字节长度相同，防止 UTF-8 多字节字符长度不一致抛异常
-  if (pwdBuf.length !== targetBuf.length) {
-    failedAttempts++
-    if (failedAttempts >= MAX_ATTEMPTS) {
-      lockoutUntil = Date.now() + LOCKOUT_DURATION
-      return { success: false, error: '验证失败次数过多，已锁定30秒', lockedOut: true }
+  try {
+    // timingSafeEqual 要求两个 Buffer 字节长度相同，防止 UTF-8 多字节字符长度不一致抛异常
+    if (pwdBuf.length !== targetBuf.length) {
+      failedAttempts++
+      if (failedAttempts >= MAX_ATTEMPTS) {
+        lockoutUntil = Date.now() + LOCKOUT_DURATION
+        return { success: false, error: '验证失败次数过多，已锁定30秒', lockedOut: true }
+      }
+      return { success: false, error: '密码错误', remainingAttempts: MAX_ATTEMPTS - failedAttempts }
     }
-    return { success: false, error: '密码错误', remainingAttempts: MAX_ATTEMPTS - failedAttempts }
-  }
 
-  const isValid = crypto.timingSafeEqual(pwdBuf, targetBuf)
+    const isValid = crypto.timingSafeEqual(pwdBuf, targetBuf)
 
-  if (!isValid) {
-    failedAttempts++
-    if (failedAttempts >= MAX_ATTEMPTS) {
-      lockoutUntil = Date.now() + LOCKOUT_DURATION
-      return { success: false, error: '验证失败次数过多，已锁定30秒', lockedOut: true }
+    if (!isValid) {
+      failedAttempts++
+      if (failedAttempts >= MAX_ATTEMPTS) {
+        lockoutUntil = Date.now() + LOCKOUT_DURATION
+        return { success: false, error: '验证失败次数过多，已锁定30秒', lockedOut: true }
+      }
+      return { success: false, error: '密码错误', remainingAttempts: MAX_ATTEMPTS - failedAttempts }
     }
-    return { success: false, error: '密码错误', remainingAttempts: MAX_ATTEMPTS - failedAttempts }
-  }
 
-  failedAttempts = 0
-  return { success: true }
+    failedAttempts = 0
+    lockoutUntil = 0
+    return { success: true }
+  } finally {
+    pwdBuf.fill(0)
+    targetBuf.fill(0)
+  }
 }
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(SALT_LENGTH)
   const hash = crypto.pbkdf2Sync(password, salt, ITERATIONS, KEY_LENGTH, 'sha256')
-  return {
-    salt: salt.toString('hex'),
-    hash: hash.toString('hex')
+  try {
+    return {
+      salt: salt.toString('hex'),
+      hash: hash.toString('hex')
+    }
+  } finally {
+    hash.fill(0)
   }
 }
 
 function verifyHash(password, saltHex, hashHex) {
+  if (typeof password !== 'string' || typeof saltHex !== 'string' || typeof hashHex !== 'string') {
+    return false
+  }
+  if (!/^[0-9a-fA-F]+$/.test(saltHex) || !/^[0-9a-fA-F]+$/.test(hashHex) ||
+      saltHex.length % 2 !== 0 || hashHex.length % 2 !== 0) {
+    return false
+  }
+
   const salt = Buffer.from(saltHex, 'hex')
   const storedHash = Buffer.from(hashHex, 'hex')
+  if (salt.length === 0 || storedHash.length !== KEY_LENGTH) {
+    return false
+  }
+
   const computedHash = crypto.pbkdf2Sync(password, salt, ITERATIONS, KEY_LENGTH, 'sha256')
-  return crypto.timingSafeEqual(storedHash, computedHash)
+  try {
+    if (storedHash.length !== computedHash.length) {
+      return false
+    }
+    return crypto.timingSafeEqual(storedHash, computedHash)
+  } finally {
+    storedHash.fill(0)
+    computedHash.fill(0)
+  }
 }
 
 function encrypt(data, password) {
@@ -102,19 +132,20 @@ function encrypt(data, password) {
   if (!pwd) {
     return { success: false, error: '未设置密码' }
   }
-  
+
+  let key = null
   try {
     const salt = crypto.randomBytes(SALT_LENGTH)
-    const key = crypto.pbkdf2Sync(pwd, salt, ITERATIONS, KEY_LENGTH, 'sha256')
+    key = crypto.pbkdf2Sync(pwd, salt, ITERATIONS, KEY_LENGTH, 'sha256')
     const iv = crypto.randomBytes(IV_LENGTH)
-    
+
     const cipher = crypto.createCipheriv(ALGORITHM, key, iv)
-    
+
     let encrypted = cipher.update(JSON.stringify(data), 'utf8', 'hex')
     encrypted += cipher.final('hex')
-    
+
     const tag = cipher.getAuthTag()
-    
+
     return {
       success: true,
       data: {
@@ -126,6 +157,8 @@ function encrypt(data, password) {
     }
   } catch (error) {
     return { success: false, error: error.message }
+  } finally {
+    if (key) key.fill(0)
   }
 }
 
@@ -134,26 +167,29 @@ function decrypt(encryptedData, password) {
   if (!pwd) {
     return { success: false, error: '未设置密码' }
   }
-  
+
+  let key = null
   try {
     const salt = Buffer.from(encryptedData.salt, 'hex')
     const iv = Buffer.from(encryptedData.iv, 'hex')
     const tag = Buffer.from(encryptedData.tag, 'hex')
-    
-    const key = crypto.pbkdf2Sync(pwd, salt, ITERATIONS, KEY_LENGTH, 'sha256')
-    
+
+    key = crypto.pbkdf2Sync(pwd, salt, ITERATIONS, KEY_LENGTH, 'sha256')
+
     const decipher = crypto.createDecipheriv(ALGORITHM, key, iv)
     decipher.setAuthTag(tag)
-    
+
     let decrypted = decipher.update(encryptedData.encrypted, 'hex', 'utf8')
     decrypted += decipher.final('utf8')
-    
+
     return {
       success: true,
       data: JSON.parse(decrypted)
     }
   } catch (error) {
     return { success: false, error: error.message }
+  } finally {
+    if (key) key.fill(0)
   }
 }
 
@@ -164,7 +200,7 @@ function generateToken() {
 function createAuthMessage(type, data) {
   const timestamp = Date.now()
   const token = generateToken()
-  
+
   return {
     type: type,
     timestamp: timestamp,
@@ -177,12 +213,12 @@ function verifyAuthMessage(message, maxAge = 30000) {
   if (!message || !message.timestamp || !message.token) {
     return false
   }
-  
+
   const age = Date.now() - message.timestamp
   if (age > maxAge || age < 0) {
     return false
   }
-  
+
   return true
 }
 

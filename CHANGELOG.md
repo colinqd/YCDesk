@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.1] - 2026-12-01
+
+### 新增
+- 信令服务端集成测试套件（`server/__tests__/server-module.test.js`）与健康/状态接口验证
+- Android 前端纯逻辑单元测试（`android/__tests__/storage-logic.test.mjs`）及模块化拆分（`storage-logic.js`、`storage-manager.js`、`session-controller.js`）
+- Android 非阻塞可访问确认弹窗（替换原生 `window.confirm()`），支持键盘导航与焦点恢复
+- CI 流水线集成服务端与 Android 单元测试任务
+
+### 修复
+- 修复信令服务端对离线目标发起 `connect-request` 时产生 5 分钟孤立会话泄漏的问题
+- 修复信令服务端重启后 Express 路由重复叠加问题并补充 `closeAllConnections` 与定时器 `.unref()`
+- 修复 Windows 主进程 `watchdogStatusInterval` 在重启或停止看门狗时未清理的隐患
+- 补充 Android 折叠面板与日志切换按钮的 `aria-expanded` 及键盘交互支持
+
 ## [0.1.0] - 2026-06-16
 
 ### 新增

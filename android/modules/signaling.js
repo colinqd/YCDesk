@@ -1,9 +1,8 @@
 import s from './state.js'
 import { io } from 'socket.io-client'
-import { Capacitor, registerPlugin } from '@capacitor/core'
+import { Capacitor } from '@capacitor/core'
 import '../shared/config.js'
-
-const TCPSocket = registerPlugin('TCPSocket')
+import { TCPSocket } from './plugins.js'
 
 async function sendDirectMessage(clientId, message) {
   try {

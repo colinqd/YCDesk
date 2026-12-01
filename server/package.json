@@ -17,7 +17,7 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "build": "pkg . --output dist/server.exe",
-    "test": "echo \"No tests configured for server. Run 'npm test' from windows/ to run shared tests.\" && exit 0"
+    "test": "node --test __tests__/*.test.js"
   },
   "keywords": [
     "remote-desktop",

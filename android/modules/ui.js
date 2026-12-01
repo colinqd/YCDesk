@@ -1,9 +1,8 @@
 import s from './state.js'
 import { InputDispatcher, createGestureHandler, convertToInputCommand } from './input.js'
 import { MatrixTransformer } from '../shared/components/matrix-transformer.js'
-import { Capacitor, registerPlugin } from '@capacitor/core'
-
-const FloatingMouse = registerPlugin('FloatingMouse')
+import { Capacitor } from '@capacitor/core'
+import { FloatingMouse } from './plugins.js'
 
 // 控制栏拖动状态
 let isDraggingControl = false

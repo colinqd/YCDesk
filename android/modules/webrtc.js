@@ -1,11 +1,9 @@
 import s from './state.js'
 import { MatrixTransformer } from '../shared/components/matrix-transformer.js'
-import { Capacitor, registerPlugin } from '@capacitor/core'
+import { Capacitor } from '@capacitor/core'
 import { handleReceivedInput } from './input-executor.js'
 import { wsSend, sendDirectMessage } from './signaling.js'
-
-const TCPSocket = registerPlugin('TCPSocket')
-const ScreenCapture = registerPlugin('ScreenCapture')
+import { TCPSocket, InputExecutor, ScreenCapture } from './plugins.js'
 
 function getIceConfig() {
   const iceServers = []
@@ -283,8 +281,7 @@ async function handleDirectOffer(offer) {
     // 被控端：启用InputExecutor被控模式（仅原生平台）
     if (Capacitor.isNativePlatform()) {
       try {
-        const _InputExecutor = registerPlugin('InputExecutor')
-        await _InputExecutor.setControlledMode({ enabled: true })
+        await InputExecutor.setControlledMode({ enabled: true })
         log('直连被控端 InputExecutor被控模式已启用')
       } catch (e) {
         log('直连被控端 设置InputExecutor模式失败: ' + e.message)
@@ -679,8 +676,7 @@ async function handleOffer(data) {
   
   if (Capacitor.isNativePlatform()) {
     try {
-      const _InputExecutor = registerPlugin('InputExecutor')
-      await _InputExecutor.setControlledMode({ enabled: true })
+      await InputExecutor.setControlledMode({ enabled: true })
       log('[Android信令模式-被控端] InputExecutor被控模式已启用')
     } catch (e) {
       log('[Android信令模式-被控端] 设置InputExecutor模式失败: ' + e.message)

@@ -1,7 +1,5 @@
 import s from './state.js'
-import { registerPlugin } from '@capacitor/core'
-
-const InputExecutor = registerPlugin('InputExecutor')
+import { InputExecutor } from './plugins.js'
 
 async function handleReceivedInput(inputData) {
   if (!s.isAndroidControlled) {

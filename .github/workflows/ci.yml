@@ -20,6 +20,8 @@ jobs:
       - run: npm ci
       - name: Check shared module parity
         run: node windows/sync-shared.js --check
+      - name: Check server-module parity
+        run: node server-gui/sync-server-module.js --check
       - name: Check workspace versions
         run: node scripts/sync-version.js --check
       - name: Run ESLint
@@ -60,6 +62,22 @@ jobs:
         run: |
           cd windows && npx vitest run --config vitest.integration.config.js --reporter verbose
 
+  # === Test (Signaling Server) ===
+  test-server:
+    name: Test (Server)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Server dependencies
+        run: |
+          cd server && npm ci
+      - name: Run server tests
+        run: |
+          cd server && npm test
+
   # === Build Windows (main only) ===
   build-windows:
     name: Build Windows
@@ -91,6 +109,9 @@ jobs:
       - name: Install Android dependencies
         run: |
           cd android && npm ci
+      - name: Run Android unit tests
+        run: |
+          cd android && npm test
       - name: Build Android Web Bundle
         run: |
           cd android && npm run build

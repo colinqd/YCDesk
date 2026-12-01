@@ -51,7 +51,8 @@
         "server/**/*.js",
         "scripts/**/*.js",
         "windows/sync-shared.js",
-        "server-gui/sync-shared.js"
+        "server-gui/sync-shared.js",
+        "server-gui/sync-server-module.js"
       ],
       "parserOptions": {
         "sourceType": "script"
@@ -85,6 +86,24 @@
         "beforeEach": "readonly",
         "afterEach": "readonly",
         "global": "readonly"
+      },
+      "rules": {
+        "no-undef": "error"
+      }
+    },
+    {
+      "files": [
+        "android/app.js",
+        "android/modules/**/*.js"
+      ],
+      "env": {
+        "browser": true
+      },
+      "parserOptions": {
+        "sourceType": "module"
+      },
+      "globals": {
+        "CONFIG": "readonly"
       },
       "rules": {
         "no-undef": "error"

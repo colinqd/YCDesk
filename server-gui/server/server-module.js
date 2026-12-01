@@ -73,6 +73,11 @@ class SignalingServer {
     }
 
     if (this.server) {
+      if (typeof this.server.closeAllConnections === 'function') {
+        try {
+          this.server.closeAllConnections();
+        } catch (_) {}
+      }
       this.server.close(() => {
         this.log('服务器已停止', 'info');
       });
@@ -109,6 +114,7 @@ class SignalingServer {
   }
 
   _createServer() {
+    this.app = express();
     this.app.disable('x-powered-by');
     if (!this.options.noHttps && this.options.cert && this.options.key) {
       try {
@@ -283,6 +289,16 @@ class SignalingServer {
           return;
         }
 
+        const toDevice = this.devices.get(toDeviceId);
+        if (!toDevice) {
+          this.log('目标设备不在线: ' + toDeviceId, 'warning');
+          socket.emit('connection-failed', {
+            reason: 'device-offline',
+            toDeviceId
+          });
+          return;
+        }
+
         const sessionId = this._generateSessionId();
         this.sessions.set(sessionId, {
           fromDeviceId,
@@ -291,20 +307,11 @@ class SignalingServer {
           createdAt: new Date()
         });
 
-        const toDevice = this.devices.get(toDeviceId);
-        if (toDevice) {
-          this.io.to(toDevice.socketId).emit('incoming-connection', {
-            fromDeviceId,
-            sessionId
-          });
-          this.log('连接请求: ' + fromDeviceId + ' -> ' + toDeviceId, 'info');
-        } else {
-          this.log('目标设备不在线: ' + toDeviceId, 'warning');
-          socket.emit('connection-failed', {
-            reason: 'device-offline',
-            toDeviceId
-          });
-        }
+        this.io.to(toDevice.socketId).emit('incoming-connection', {
+          fromDeviceId,
+          sessionId
+        });
+        this.log('连接请求: ' + fromDeviceId + ' -> ' + toDeviceId, 'info');
       });
 
       socket.on('connection-response', (data) => {
@@ -400,6 +407,9 @@ class SignalingServer {
         }
       }
     }, 60000);
+    if (typeof this.cleanupInterval.unref === 'function') {
+      this.cleanupInterval.unref();
+    }
   }
 
   _generateSessionId() {

@@ -129,6 +129,13 @@
       transform: scale(0.98);
     }
 
+    .role-card:focus-visible,
+    .mode-tab:focus-visible,
+    .device-id-value:focus-visible {
+      outline: 3px solid #667eea;
+      outline-offset: 2px;
+    }
+
     .role-icon {
       font-size: 48px;
       margin-bottom: 15px;
@@ -388,10 +395,15 @@
       margin-bottom: 6px;
     }
     .log-box.collapsed .log-header { margin-bottom: 0; }
+    .log-title {
+      color: #e2e8f0;
+      font-size: 12px;
+      font-weight: 600;
+    }
     .log-toggle-btn {
       background: transparent;
-      border: 1px solid #4a5568;
-      color: #94a3b8;
+      border: 1px solid #64748b;
+      color: #cbd5e1;
       padding: 2px 10px;
       border-radius: 4px;
       cursor: pointer;
@@ -1248,6 +1260,82 @@
       transform: translateX(-50%) translateY(0);
     }
 
+    .confirm-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 10000;
+    }
+
+    .confirm-dialog {
+      background: #ffffff;
+      color: #1e293b;
+      border-radius: 14px;
+      width: 100%;
+      max-width: 340px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.32);
+      overflow: hidden;
+      border: 1px solid #e2e8f0;
+    }
+
+    .confirm-header {
+      padding: 16px 18px 8px;
+      font-size: 16px;
+      font-weight: 700;
+      color: #1e293b;
+    }
+
+    .confirm-body {
+      padding: 4px 18px 18px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #475569;
+      word-break: break-word;
+    }
+
+    .confirm-actions {
+      display: flex;
+      gap: 10px;
+      padding: 12px 18px 16px;
+      background: #f8fafc;
+      border-top: 1px solid #e2e8f0;
+    }
+
+    .confirm-btn {
+      flex: 1;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.1s;
+    }
+
+    .confirm-btn:focus-visible {
+      outline: 3px solid #667eea;
+      outline-offset: 2px;
+    }
+
+    .confirm-btn-cancel {
+      background: #e2e8f0;
+      color: #334155;
+    }
+
+    .confirm-btn-ok {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: #ffffff;
+    }
+
+    .confirm-btn-ok.confirm-btn-danger {
+      background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+      color: #ffffff;
+    }
+
     .loading-spinner {
       display: inline-block;
       width: 16px;
@@ -1420,12 +1508,12 @@
     <div class="content">
       <div id="rolePage" class="page active">
         <div class="role-selector">
-          <div class="role-card" onclick="selectRole('controller')">
+          <div class="role-card" role="button" tabindex="0" aria-label="主控端：控制其他电脑" onclick="selectRole('controller')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectRole('controller');}">
             <div class="role-icon">🖱️</div>
             <div class="role-title">主控端</div>
             <div class="role-desc">控制其他电脑<br>输入对方设备ID或直连</div>
           </div>
-          <div class="role-card" onclick="selectRole('controlled')">
+          <div class="role-card" role="button" tabindex="0" aria-label="被控端：让其他设备控制" onclick="selectRole('controlled')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectRole('controlled');}">
             <div class="role-icon">💻</div>
             <div class="role-title">被控端</div>
             <div class="role-desc">让其他设备控制<br>等待连接（仅演示）</div>
@@ -1438,9 +1526,9 @@
         
         <div class="section">
           <div class="section-title">连接模式</div>
-          <div class="mode-selector">
-            <div class="mode-tab active" onclick="switchControllerMode('direct')">直连模式</div>
-            <div class="mode-tab" onclick="switchControllerMode('signaling')">信令服务器</div>
+          <div class="mode-selector" role="tablist" aria-label="主控端连接模式">
+            <div class="mode-tab active" role="tab" tabindex="0" aria-selected="true" onclick="switchControllerMode('direct')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchControllerMode('direct');}">直连模式</div>
+            <div class="mode-tab" role="tab" tabindex="0" aria-selected="false" onclick="switchControllerMode('signaling')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchControllerMode('signaling');}">信令服务器</div>
           </div>
           
           <div id="controllerDirectMode" class="mode-content active">
@@ -1465,7 +1553,7 @@
           
           <div id="controllerSignalingMode" class="mode-content">
             <details class="section" style="padding:6px 8px;margin-bottom:8px;">
-              <summary style="font-size:11px;font-weight:700;color:#2d3748;cursor:pointer;">📋 信令服务器列表 <span class="server-manage-toggle" onclick="event.stopPropagation();manageSignalingServer()">⚙️</span></summary>
+              <summary style="font-size:11px;font-weight:700;color:#2d3748;cursor:pointer;">📋 信令服务器列表 <span class="server-manage-toggle" role="button" tabindex="0" aria-label="管理信令服务器" onclick="event.stopPropagation();manageSignalingServer()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();manageSignalingServer();}">⚙️</span></summary>
               <div class="history-list" id="signalingServerList" style="margin-top:6px;">
                 <div class="history-empty">暂无已保存的信令服务器</div>
               </div>
@@ -1495,7 +1583,7 @@
               <button class="btn btn-danger" onclick="disconnectFromServer()" style="padding:10px;font-size:13px;">断开</button>
             </div>
             <details class="section" style="padding:6px 8px;margin-top:8px;">
-              <summary style="font-size:11px;font-weight:700;color:#2d3748;cursor:pointer;">📋 设备列表 <span class="server-manage-toggle" onclick="manageDeviceList()">⚙️</span></summary>
+              <summary style="font-size:11px;font-weight:700;color:#2d3748;cursor:pointer;">📋 设备列表 <span class="server-manage-toggle" role="button" tabindex="0" aria-label="管理已保存设备" onclick="event.stopPropagation();manageDeviceList()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();manageDeviceList();}">⚙️</span></summary>
               <div class="history-list" id="deviceListContainer" style="margin-top:6px;max-height:100px;overflow-y:auto;">
                 <div class="history-empty">暂无已保存的设备</div>
               </div>
@@ -1520,7 +1608,7 @@
           <div class="log-box collapsed" id="controllerLogBox">
             <div class="log-header">
               <div class="log-title">连接日志</div>
-              <button class="log-toggle-btn" onclick="toggleLogBox('controllerLogBox')">展开</button>
+              <button class="log-toggle-btn" aria-expanded="false" onclick="toggleLogBox('controllerLogBox')">展开</button>
             </div>
             <div id="connectionLog" class="log-content"></div>
           </div>
@@ -1534,7 +1622,7 @@
           <div class="section-title" style="margin-bottom: 4px;">设备信息</div>
           <div class="device-id-box" style="margin-bottom: 6px;">
             <label>设备 ID</label>
-            <div class="device-id-value" id="deviceId" onclick="copyDeviceId()">
+            <div class="device-id-value" id="deviceId" role="button" tabindex="0" aria-label="复制设备 ID" onclick="copyDeviceId()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();copyDeviceId();}">
               加载中...
             </div>
           </div>
@@ -1556,9 +1644,9 @@
 
         <div class="section">
           <div class="section-title">连接模式</div>
-          <div class="mode-selector">
-            <div class="mode-tab active" onclick="switchControlledMode('direct')">直连模式</div>
-            <div class="mode-tab" onclick="switchControlledMode('signaling')">信令服务器</div>
+          <div class="mode-selector" role="tablist" aria-label="被控端连接模式">
+            <div class="mode-tab active" role="tab" tabindex="0" aria-selected="true" onclick="switchControlledMode('direct')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchControlledMode('direct');}">直连模式</div>
+            <div class="mode-tab" role="tab" tabindex="0" aria-selected="false" onclick="switchControlledMode('signaling')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchControlledMode('signaling');}">信令服务器</div>
           </div>
           
           <div id="controlledDirectMode" class="mode-content active">
@@ -1574,7 +1662,7 @@
           
           <div id="controlledSignalingMode" class="mode-content">
             <div class="section" style="padding: 0; margin-bottom: 8px;">
-              <div class="section-title">信令服务器列表 <span class="server-manage-toggle" onclick="manageSignalingServerControlled()">⚙️ 管理</span></div>
+              <div class="section-title">信令服务器列表 <span class="server-manage-toggle" role="button" tabindex="0" aria-label="管理被控端信令服务器" onclick="manageSignalingServerControlled()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();manageSignalingServerControlled();}">⚙️ 管理</span></div>
               <div class="history-list" id="controlledSignalingServerList" style="margin-bottom: 0;">
                 <div class="history-empty">暂无已保存的信令服务器<br>请添加后从列表选择</div>
               </div>
@@ -1615,7 +1703,7 @@
           <div class="log-box collapsed" id="controlledLogBox">
             <div class="log-header">
               <div class="log-title">连接日志</div>
-              <button class="log-toggle-btn" onclick="toggleLogBox('controlledLogBox')">展开</button>
+              <button class="log-toggle-btn" aria-expanded="false" onclick="toggleLogBox('controlledLogBox')">展开</button>
             </div>
             <div id="connectionLogControlled" class="log-content"></div>
           </div>
@@ -1624,13 +1712,13 @@
     </div>
 
     <div class="footer">
-      YCDesk v0.1.0 Android | 仅作为控制端使用
+      YCDesk v0.2.1 Android | 仅作为控制端使用
     </div>
   </div>
 
   <div class="remote-screen" id="remoteScreen">
     <div class="stats-overlay" id="statsOverlay">
-      <button class="stats-close-btn" onclick="toggleStatsOverlay()" title="关闭状态栏">✕</button>
+      <button class="stats-close-btn" onclick="toggleStatsOverlay()" title="关闭状态栏" aria-label="关闭状态栏">✕</button>
       <div class="stats-item">
         <span class="stats-label">分辨率:</span>
         <span class="stats-value" id="statsResolution">-</span>
@@ -1657,15 +1745,15 @@
       <div class="control-pill" id="controlPill">
         <div class="control-drag-handle" id="controlDragHandle" title="拖动移动">⋮⋮</div>
         <div class="control-separator"></div>
-        <button class="control-btn" id="mouseModeBtn" onclick="toggleMouseMode()" title="鼠标模式">🖱️</button>
-        <button class="control-btn" onclick="toggleKeyboard()" title="虚拟键盘">⌨️</button>
-        <button class="control-btn" id="controlSysKbBtn" onclick="toggleSystemKeyboard()" title="系统输入法">🔤</button>
-        <button class="control-btn" onclick="toggleFullscreen()" title="全屏">⛶</button>
+        <button class="control-btn" id="mouseModeBtn" onclick="toggleMouseMode()" title="鼠标模式" aria-label="切换鼠标模式">🖱️</button>
+        <button class="control-btn" onclick="toggleKeyboard()" title="虚拟键盘" aria-label="切换虚拟键盘">⌨️</button>
+        <button class="control-btn" id="controlSysKbBtn" onclick="toggleSystemKeyboard()" title="系统输入法" aria-label="切换系统输入法">🔤</button>
+        <button class="control-btn" onclick="toggleFullscreen()" title="全屏" aria-label="切换全屏">⛶</button>
         <div class="control-separator"></div>
-        <button class="control-btn unlock-btn" onclick="requestUnlock()" title="解锁">🔓</button>
+        <button class="control-btn unlock-btn" onclick="requestUnlock()" title="解锁" aria-label="解锁远程屏幕">🔓</button>
         <div class="control-separator"></div>
-        <button class="control-btn" id="minimizeControlBtn" onclick="minimizeControlBar()" title="最小化">ー</button>
-        <button class="control-btn danger" id="exitBtn" onclick="showExitOptions(event)" title="退出">✕</button>
+        <button class="control-btn" id="minimizeControlBtn" onclick="minimizeControlBar()" title="最小化" aria-label="最小化控制栏">ー</button>
+        <button class="control-btn danger" id="exitBtn" onclick="showExitOptions(event)" title="退出" aria-label="退出远程控制">✕</button>
       </div>
     </div>
     <!-- 最小化后的浮动按钮 -->
@@ -1689,11 +1777,11 @@
     <div class="keyboard-header">
       <div class="keyboard-drag-handle" id="keyboardDragHandle">⋮⋮⋮</div>
       <div class="keyboard-controls">
-        <button class="keyboard-control-btn" onclick="toggleSystemKeyboard()" id="systemKbBtn" title="切换系统键盘">⌨️</button>
-        <button class="keyboard-control-btn" onclick="cycleKeyboardPosition()">📍</button>
-        <button class="keyboard-control-btn" onclick="cycleKeyboardSize()">📐</button>
-        <button class="keyboard-control-btn" onclick="cycleKeyboardOpacity()">🔍</button>
-        <button class="keyboard-control-btn" onclick="toggleKeyboard()">✕</button>
+        <button class="keyboard-control-btn" onclick="toggleSystemKeyboard()" id="systemKbBtn" title="切换系统键盘" aria-label="切换系统键盘">⌨️</button>
+        <button class="keyboard-control-btn" onclick="cycleKeyboardPosition()" title="调整键盘位置" aria-label="调整键盘位置">📍</button>
+        <button class="keyboard-control-btn" onclick="cycleKeyboardSize()" title="调整键盘大小" aria-label="调整键盘大小">📐</button>
+        <button class="keyboard-control-btn" onclick="cycleKeyboardOpacity()" title="调整键盘透明度" aria-label="调整键盘透明度">🔍</button>
+        <button class="keyboard-control-btn" onclick="toggleKeyboard()" title="关闭虚拟键盘" aria-label="关闭虚拟键盘">✕</button>
       </div>
     </div>
     <div class="keyboard-row">
@@ -1807,6 +1895,17 @@
       <button class="kb-special-key" onclick="sendKey('End')">End</button>
       <button class="kb-special-key" onclick="sendKey('Enter')">↵</button>
       <button class="kb-special-key" onclick="window.sendSystemNewline()">⇧↵</button>
+    </div>
+  </div>
+
+  <div class="confirm-backdrop" id="confirmModalBackdrop" role="presentation" style="display: none;">
+    <div class="confirm-dialog" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle" aria-describedby="confirmModalMessage">
+      <div class="confirm-header" id="confirmModalTitle">确认操作</div>
+      <div class="confirm-body" id="confirmModalMessage"></div>
+      <div class="confirm-actions">
+        <button type="button" class="confirm-btn confirm-btn-cancel" id="confirmModalCancel">取消</button>
+        <button type="button" class="confirm-btn confirm-btn-ok" id="confirmModalOk">确认</button>
+      </div>
     </div>
   </div>
 
