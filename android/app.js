@@ -1,7 +1,7 @@
 import { App } from '@capacitor/app';
 import { Device } from '@capacitor/device';
 import { Network } from '@capacitor/network';
-import { registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import './shared/config.js';
 import './shared/device-id-manager.js';
 
@@ -338,29 +338,88 @@ function selectServerControlled(index) {
   showToast('已选择: ' + server.name)
 }
 
-function renderServerListControlled() {
-  const listEl = document.getElementById('controlledSignalingServerList')
+function _renderAndroidEmpty(container, lines) {
+  container.textContent = ''
+  const emptyDiv = document.createElement('div')
+  emptyDiv.className = 'history-empty'
+  lines.forEach((line, idx) => {
+    if (idx > 0) emptyDiv.appendChild(document.createElement('br'))
+    emptyDiv.appendChild(document.createTextNode(line))
+  })
+  container.appendChild(emptyDiv)
+}
+
+function _renderAndroidServerList(elementId, onSelect, onEdit, onDelete) {
+  const listEl = document.getElementById(elementId)
   if (!listEl) return
 
   const servers = loadServers()
   if (servers.length === 0) {
-    listEl.innerHTML = '<div class="history-empty">暂无已保存的信令服务器<br>请添加后从列表选择</div>'
+    _renderAndroidEmpty(listEl, ['暂无已保存的信令服务器', '请添加后从列表选择'])
     return
   }
 
-  listEl.innerHTML = servers.map((server, index) => {
+  listEl.textContent = ''
+  const fragment = document.createDocumentFragment()
+
+  servers.forEach((server, index) => {
     const time = new Date(server.timestamp).toLocaleDateString()
-    return `<div class="history-item" onclick="selectServerControlled(${index})">
-      <div class="history-info">
-        <div class="history-target">${server.name}</div>
-        <div class="history-meta">${server.url} · ${time}</div>
-      </div>
-      <div class="history-actions" style="flex-shrink: 0;">
-        <button class="history-btn history-btn-connect" onclick="event.stopPropagation(); editSignalingServerControlled(${index})">编辑</button>
-        <button class="history-btn history-btn-delete" onclick="event.stopPropagation(); deleteSignalingServerControlled(${index})">删除</button>
-      </div>
-    </div>`
-  }).join('')
+    const row = document.createElement('div')
+    row.className = 'history-item'
+    row.addEventListener('click', () => onSelect(index))
+
+    const infoDiv = document.createElement('div')
+    infoDiv.className = 'history-info'
+
+    const targetDiv = document.createElement('div')
+    targetDiv.className = 'history-target'
+    targetDiv.textContent = server.name || ''
+
+    const metaDiv = document.createElement('div')
+    metaDiv.className = 'history-meta'
+    metaDiv.textContent = `${server.url || ''} · ${time}`
+
+    infoDiv.appendChild(targetDiv)
+    infoDiv.appendChild(metaDiv)
+
+    const actionsDiv = document.createElement('div')
+    actionsDiv.className = 'history-actions'
+    actionsDiv.style.flexShrink = '0'
+
+    const editBtn = document.createElement('button')
+    editBtn.className = 'history-btn history-btn-connect'
+    editBtn.textContent = '编辑'
+    editBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      onEdit(index)
+    })
+
+    const deleteBtn = document.createElement('button')
+    deleteBtn.className = 'history-btn history-btn-delete'
+    deleteBtn.textContent = '删除'
+    deleteBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      onDelete(index)
+    })
+
+    actionsDiv.appendChild(editBtn)
+    actionsDiv.appendChild(deleteBtn)
+
+    row.appendChild(infoDiv)
+    row.appendChild(actionsDiv)
+    fragment.appendChild(row)
+  })
+
+  listEl.appendChild(fragment)
+}
+
+function renderServerListControlled() {
+  _renderAndroidServerList(
+    'controlledSignalingServerList',
+    selectServerControlled,
+    editSignalingServerControlled,
+    deleteSignalingServerControlled
+  )
 }
 
 // ==================== 设备列表管理 ====================
@@ -388,28 +447,57 @@ function renderDeviceList() {
 
   const devices = loadDeviceList()
   if (devices.length === 0) {
-    container.innerHTML = '<div class="history-empty">暂无已保存的设备<br>连接成功后会自动添加</div>'
+    _renderAndroidEmpty(container, ['暂无已保存的设备', '连接成功后会自动添加'])
     return
   }
 
-  container.innerHTML = devices.map((device, index) => {
+  container.textContent = ''
+  const fragment = document.createDocumentFragment()
+
+  devices.forEach((device) => {
     const alias = device.alias || ''
     const displayName = alias ? `${alias} (${device.deviceId})` : device.deviceId
     const lastConnected = device.lastConnected ? new Date(device.lastConnected).toLocaleDateString() : '未连接'
-    
-    return `
-      <div class="history-item">
-        <div class="history-info">
-          <div class="history-target">${displayName}</div>
-          <div class="history-time">最后连接: ${lastConnected}</div>
-        </div>
-        <div class="history-actions">
-          <button class="history-btn history-btn-connect" onclick="connectFromDeviceList('${device.deviceId}')">连接</button>
-          <button class="history-btn history-btn-delete" onclick="removeDeviceFromList('${device.deviceId}')">删除</button>
-        </div>
-      </div>
-    `
-  }).join('')
+
+    const row = document.createElement('div')
+    row.className = 'history-item'
+
+    const infoDiv = document.createElement('div')
+    infoDiv.className = 'history-info'
+
+    const targetDiv = document.createElement('div')
+    targetDiv.className = 'history-target'
+    targetDiv.textContent = displayName
+
+    const timeDiv = document.createElement('div')
+    timeDiv.className = 'history-time'
+    timeDiv.textContent = `最后连接: ${lastConnected}`
+
+    infoDiv.appendChild(targetDiv)
+    infoDiv.appendChild(timeDiv)
+
+    const actionsDiv = document.createElement('div')
+    actionsDiv.className = 'history-actions'
+
+    const connectBtn = document.createElement('button')
+    connectBtn.className = 'history-btn history-btn-connect'
+    connectBtn.textContent = '连接'
+    connectBtn.addEventListener('click', () => connectFromDeviceList(device.deviceId))
+
+    const deleteBtn = document.createElement('button')
+    deleteBtn.className = 'history-btn history-btn-delete'
+    deleteBtn.textContent = '删除'
+    deleteBtn.addEventListener('click', () => removeDeviceFromList(device.deviceId))
+
+    actionsDiv.appendChild(connectBtn)
+    actionsDiv.appendChild(deleteBtn)
+
+    row.appendChild(infoDiv)
+    row.appendChild(actionsDiv)
+    fragment.appendChild(row)
+  })
+
+  container.appendChild(fragment)
 }
 
 function manageDeviceList() {
@@ -552,28 +640,12 @@ function selectServer(index) {
 }
 
 function renderServerList() {
-  const listEl = document.getElementById('signalingServerList')
-  if (!listEl) return
-  
-  const servers = loadServers()
-  if (servers.length === 0) {
-    listEl.innerHTML = '<div class="history-empty">暂无已保存的信令服务器<br>请添加后从列表选择</div>'
-    return
-  }
-  
-  listEl.innerHTML = servers.map((server, index) => {
-    const time = new Date(server.timestamp).toLocaleDateString()
-    return `<div class="history-item" onclick="selectServer(${index})">
-      <div class="history-info">
-        <div class="history-target">${server.name}</div>
-        <div class="history-meta">${server.url} · ${time}</div>
-      </div>
-      <div class="history-actions" style="flex-shrink: 0;">
-        <button class="history-btn history-btn-connect" onclick="event.stopPropagation(); editSignalingServer(${index})">编辑</button>
-        <button class="history-btn history-btn-delete" onclick="event.stopPropagation(); deleteSignalingServer(${index})">删除</button>
-      </div>
-    </div>`
-  }).join('')
+  _renderAndroidServerList(
+    'signalingServerList',
+    selectServer,
+    editSignalingServer,
+    deleteSignalingServer
+  )
 }
 
 function onAddServerClick() {
@@ -644,27 +716,40 @@ function renderHistory(type) {
   const history = loadHistory(type)
   const listId = type === 'direct' ? 'directHistoryList' : 'signalingHistoryList'
   const listEl = document.getElementById(listId)
-  
+
   if (!listEl) return
-  
+
   if (history.length === 0) {
-    listEl.innerHTML = '<div class="history-empty">暂无历史连接记录</div>'
+    _renderAndroidEmpty(listEl, ['暂无历史连接记录'])
     return
   }
-  
-  listEl.innerHTML = history.map((item, index) => {
-    if (type === 'direct') {
-      return `<div class="history-item" onclick="reconnectFromHistory('direct', ${index})">
-        <span class="history-text">${item.ip}:${item.port}</span>
-        <button class="history-delete" onclick="event.stopPropagation(); deleteFromHistory('direct', ${index})">×</button>
-      </div>`
-    } else {
-      return `<div class="history-item" onclick="reconnectFromHistory('signaling', ${index})">
-        <span class="history-text">${item.serverUrl}</span>
-        <button class="history-delete" onclick="event.stopPropagation(); deleteFromHistory('signaling', ${index})">×</button>
-      </div>`
-    }
-  }).join('')
+
+  listEl.textContent = ''
+  const fragment = document.createDocumentFragment()
+
+  history.forEach((item, index) => {
+    const row = document.createElement('div')
+    row.className = 'history-item'
+    row.addEventListener('click', () => reconnectFromHistory(type, index))
+
+    const textSpan = document.createElement('span')
+    textSpan.className = 'history-text'
+    textSpan.textContent = type === 'direct' ? `${item.ip}:${item.port}` : (item.serverUrl || '')
+
+    const deleteBtn = document.createElement('button')
+    deleteBtn.className = 'history-delete'
+    deleteBtn.textContent = '×'
+    deleteBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      deleteFromHistory(type, index)
+    })
+
+    row.appendChild(textSpan)
+    row.appendChild(deleteBtn)
+    fragment.appendChild(row)
+  })
+
+  listEl.appendChild(fragment)
 }
 
 function reconnectFromHistory(type, index) {
@@ -815,6 +900,10 @@ function rejectConnection() {
 }
 
 async function startListening() {
+  if (!Capacitor.isNativePlatform()) {
+    showToast('Web 浏览器不支持 TCP 直连监听，请使用信令服务器模式')
+    return
+  }
   const port = parseInt(document.getElementById('listenPort').value)
   if (isNaN(port) || port < 1024 || port > 65535) {
     showToast('请输入有效的端口号 (1024-65535)')
@@ -840,6 +929,7 @@ async function startListening() {
 }
 
 async function stopListening() {
+  if (!Capacitor.isNativePlatform()) return
   try {
     await TCPSocket.stopServer()
     log('TCP服务器已停止')
@@ -850,6 +940,10 @@ async function stopListening() {
 }
 
 async function connectDirect() {
+  if (!Capacitor.isNativePlatform()) {
+    showToast('Web 浏览器不支持原生 TCP 直连，请使用信令服务器模式')
+    return
+  }
   const remoteIp = document.getElementById('remoteIp').value.trim()
   const remotePort = parseInt(document.getElementById('remotePort').value)
   
@@ -974,95 +1068,127 @@ async function handleDirectMessage(message) {
   }
 }
 
+let _controllerNativeListenersBound = false
+let _controlledNativeListenersBound = false
+
 async function initController() {
-  log('YCDesk Android 主控端初始化完成，设备ID: ' + s.myDeviceId)
+  log('YCDesk 主控端初始化完成，设备ID: ' + s.myDeviceId)
   renderHistory('direct')
   renderHistory('signaling')
   renderServerList()
-  
+
+  if (!Capacitor.isNativePlatform()) {
+    const serverUrlInput = document.getElementById('serverUrl')
+    if (serverUrlInput && serverUrlInput.value === '10.0.2.2:3000') {
+      serverUrlInput.value = window.location.origin
+    }
+    return
+  }
+
   try {
-    const serviceResult = await FloatingMouse.startService()
+    await FloatingMouse.startService()
     log('悬浮鼠标服务已启动')
-    
-    FloatingMouse.addListener('mouseEvent', (event) => {
-      handleFloatingMouseEvent(event)
-    })
-    log('悬浮鼠标事件监听已注册')
+
+    if (!_controllerNativeListenersBound) {
+      FloatingMouse.addListener('mouseEvent', (event) => {
+        handleFloatingMouseEvent(event)
+      })
+      log('悬浮鼠标事件监听已注册')
+    }
   } catch (e) {
     log('启动悬浮鼠标服务失败: ' + e.message)
   }
-  
-  TCPSocket.addListener('message', (data) => {
-    try {
-      const message = JSON.parse(data.message)
-      handleDirectMessage(message)
-    } catch (e) {
-      console.error('解析TCP消息失败:', e)
-    }
-  })
-  
-  TCPSocket.addListener('disconnected', (data) => {
-    log('TCP连接断开: ' + data.clientId)
-    if (data.clientId === s.currentDirectClientId) {
-      s.currentDirectClientId = null
-      s.isConnected = false
-      stopHeartbeat()
-      hideFloatingMouse()
-      showToast('连接已断开')
-    }
-  })
+
+  if (!_controllerNativeListenersBound) {
+    _controllerNativeListenersBound = true
+
+    TCPSocket.addListener('message', (data) => {
+      try {
+        const message = JSON.parse(data.message)
+        handleDirectMessage(message)
+      } catch (e) {
+        console.error('解析TCP消息失败:', e)
+      }
+    })
+
+    TCPSocket.addListener('disconnected', (data) => {
+      log('TCP连接断开: ' + data.clientId)
+      if (data.clientId === s.currentDirectClientId) {
+        s.currentDirectClientId = null
+        s.isConnected = false
+        stopHeartbeat()
+        hideFloatingMouse()
+        showToast('连接已断开')
+      }
+    })
+  }
 }
 
 async function initControlled() {
   document.getElementById('deviceId').textContent = s.myDeviceId
   s.isAndroidControlled = true
-  log('YCDesk Android 被控端初始化完成，设备ID: ' + s.myDeviceId)
-  log('Android端被控模式已启用，可以接收来自Windows端的控制指令')
-  
+  log('YCDesk 被控端初始化完成，设备ID: ' + s.myDeviceId)
+
+  renderServerListControlled()
+
+  const localIpList = document.getElementById('localIpList')
+  if (localIpList) {
+    localIpList.textContent = ''
+    const ipDiv = document.createElement('div')
+    ipDiv.className = 'ip-item'
+    ipDiv.textContent = 'Web 端请使用信令服务器模式连接'
+    localIpList.appendChild(ipDiv)
+  }
+
+  if (!Capacitor.isNativePlatform()) {
+    const controlledServerUrlInput = document.getElementById('controlledServerUrl')
+    if (controlledServerUrlInput && controlledServerUrlInput.value === '10.0.2.2:3000') {
+      controlledServerUrlInput.value = window.location.origin
+    }
+    return
+  }
+
   try {
     await InputExecutor.setControlledMode({ enabled: true })
     log('InputExecutor被控模式已启用')
   } catch (e) {
     log('设置InputExecutor模式失败: ' + e.message)
   }
-  
-  renderServerListControlled()
-  
-  const localIpList = document.getElementById('localIpList')
-  if (localIpList) {
-    localIpList.innerHTML = '<div class="ip-item">Android端暂不支持获取本机IP，请使用Windows端显示的IP地址</div>'
+
+  if (!_controlledNativeListenersBound) {
+    _controlledNativeListenersBound = true
+
+    TCPSocket.addListener('incomingConnection', async (data) => {
+      log('收到来自 ' + data.remoteAddress + ':' + data.remotePort + ' 的连接')
+      s.currentDirectClientId = data.clientId
+      s.isAndroidControlled = true
+      try {
+        await InputExecutor.setControlledMode({ enabled: true })
+      } catch (e) {
+        log('设置InputExecutor模式失败: ' + e.message)
+      }
+      showToast('收到连接请求，正在建立连接...')
+    })
+
+    TCPSocket.addListener('message', (data) => {
+      try {
+        const message = JSON.parse(data.message)
+        handleDirectMessage(message)
+      } catch (e) {
+        console.error('解析TCP消息失败:', e)
+      }
+    })
+
+    TCPSocket.addListener('disconnected', (data) => {
+      log('TCP连接断开: ' + data.clientId)
+      if (data.clientId === s.currentDirectClientId) {
+        s.currentDirectClientId = null
+        s.isConnected = false
+        s.isAndroidControlled = false
+        InputExecutor.setControlledMode({ enabled: false }).catch(() => {})
+      }
+    })
   }
-  
-  TCPSocket.addListener('incomingConnection', async (data) => {
-    log('收到来自 ' + data.remoteAddress + ':' + data.remotePort + ' 的连接')
-    s.currentDirectClientId = data.clientId
-    s.isAndroidControlled = true
-    try {
-      await InputExecutor.setControlledMode({ enabled: true })
-    } catch (e) {
-      log('设置InputExecutor模式失败: ' + e.message)
-    }
-    showToast('收到连接请求，正在建立连接...')
-  })
-  
-  TCPSocket.addListener('message', (data) => {
-    try {
-      const message = JSON.parse(data.message)
-      handleDirectMessage(message)
-    } catch (e) {
-      console.error('解析TCP消息失败:', e)
-    }
-  })
-  
-  TCPSocket.addListener('disconnected', (data) => {
-    log('TCP连接断开: ' + data.clientId)
-    if (data.clientId === s.currentDirectClientId) {
-      s.currentDirectClientId = null
-      s.isConnected = false
-      s.isAndroidControlled = false
-      InputExecutor.setControlledMode({ enabled: false }).catch(() => {})
-    }
-  })
 }
 
 function sendPhysicalKeyEvent(eventType, e) {
@@ -1278,28 +1404,34 @@ async function init() {
   
   s.myDeviceId = deviceIdManager.getDeviceId()
   
-  const networkStatus = await Network.getStatus()
-  console.log('网络状态:', networkStatus)
-  
-  Network.addListener('networkStatusChange', (status) => {
-    console.log('网络状态变化:', status)
-    if (!status.connected) {
-      showToast('网络已断开')
-      if (s.connectionStatus === s.CONNECTION_STATUS.CONNECTED) {
-        attemptReconnect()
+  try {
+    const networkStatus = await Network.getStatus()
+    console.log('网络状态:', networkStatus)
+
+    Network.addListener('networkStatusChange', (status) => {
+      console.log('网络状态变化:', status)
+      if (!status.connected) {
+        showToast('网络已断开')
+        if (s.connectionStatus === s.CONNECTION_STATUS.CONNECTED) {
+          attemptReconnect()
+        }
       }
-    }
-  })
-  
-  App.addListener('backButton', ({ canGoBack }) => {
-    if (s.isConnected) {
-      disconnect()
-    } else if (s.currentRole) {
-      goBack()
-    } else {
-      App.exitApp()
-    }
-  })
+    })
+  } catch (e) {
+    console.log('获取网络状态跳过:', e.message)
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    App.addListener('backButton', ({ canGoBack }) => {
+      if (s.isConnected) {
+        disconnect()
+      } else if (s.currentRole) {
+        goBack()
+      } else {
+        App.exitApp()
+      }
+    })
+  }
   
   window.addEventListener('orientationchange', handleOrientationChange)
   window.addEventListener('resize', handleOrientationChange)

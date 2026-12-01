@@ -318,8 +318,8 @@ class VideoFrameReceiver {
       } else {
         var count = byte
         i++
-        var end = Math.min(ri + count, i + count, expectedSize)
-        while (ri < end && i < data.length) {
+        var literalEnd = Math.min(ri + count, i + count, expectedSize)
+        while (ri < literalEnd && i < data.length) {
           result[ri++] = data[i++]
         }
       }

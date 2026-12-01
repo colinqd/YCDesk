@@ -72,7 +72,7 @@ function register(safeHandler, serviceIntegration, getMainWindow, getRemoteWindo
   ipcMain.handle('service:unlockScreenProcess', safeHandler(async (event, password = '') => {
     logFn('info', `========== [解锁-进程模式] 请求解锁屏幕，密码长度: ${password.length} ==========`)
     try {
-      const { handleUnlockScreen } = require('./input-handler')
+      const { handleUnlockScreen } = require('../input-handler')
       await handleUnlockScreen(password)
       logFn('info', '[解锁-进程模式] handleUnlockScreen 调用完成')
       return { success: true }
@@ -138,7 +138,7 @@ function register(safeHandler, serviceIntegration, getMainWindow, getRemoteWindo
 
   ipcMain.handle('service:setMode', safeHandler(async (event, mode) => {
     logFn('info', '设置服务模式: ' + mode)
-    const { getServiceIntegration } = require('./service-integration')
+    const { getServiceIntegration } = require('../service-integration')
     const si = getServiceIntegration()
     si.setServiceModeEnabled(mode === 'service')
     return { success: true, mode }
@@ -146,7 +146,7 @@ function register(safeHandler, serviceIntegration, getMainWindow, getRemoteWindo
 
   ipcMain.handle('service:connectToWindowsService', safeHandler(async () => {
     logFn('info', '连接到 Windows 服务')
-    const { getServiceIntegration } = require('./service-integration')
+    const { getServiceIntegration } = require('../service-integration')
     const si = getServiceIntegration()
     try {
       await si.connect()
@@ -159,7 +159,7 @@ function register(safeHandler, serviceIntegration, getMainWindow, getRemoteWindo
 
   ipcMain.handle('service:disconnectFromWindowsService', safeHandler(async () => {
     logFn('info', '断开与 Windows 服务的连接')
-    const { getServiceIntegration } = require('./service-integration')
+    const { getServiceIntegration } = require('../service-integration')
     const si = getServiceIntegration()
     try {
       await si.disconnect()

@@ -15,7 +15,7 @@
  *   运行时通过本管理器调用 service-app/elevate-cli.js
  */
 
-const { execSync } = require('child_process')
+const cp = require('child_process')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
@@ -88,7 +88,7 @@ class ElevationManager {
 
     // 3. where node
     try {
-      const out = execSync('where node', { encoding: 'utf8', timeout: 5000, windowsHide: true })
+      const out = cp.execSync('where node', { encoding: 'utf8', timeout: 5000, windowsHide: true })
       const lines = out.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
       for (const line of lines) {
         if (line.toLowerCase().endsWith('node.exe') && fs.existsSync(line)) {
@@ -130,7 +130,7 @@ class ElevationManager {
 
   isElevated() {
     try {
-      execSync('net session', { stdio: 'ignore' })
+      cp.execSync('net session', { stdio: 'ignore' })
       return true
     } catch (e) {
       return false
@@ -141,7 +141,7 @@ class ElevationManager {
 
   async queryServiceStatus() {
     try {
-      const output = execSync(`sc query ${this._serviceName}`, { encoding: 'utf8', timeout: 5000 })
+      const output = cp.execSync(`sc query ${this._serviceName}`, { encoding: 'utf8', timeout: 5000 })
 
       if (output.includes('RUNNING')) return { installed: true, running: true }
       if (output.includes('STOPPED')) return { installed: true, running: false }
@@ -235,9 +235,13 @@ class ElevationManager {
    */
   _runElevated(cmd, friendlyName) {
     const prev = this._elevationQueue
-    this._elevationQueue = prev.then(() => {
+    const current = prev.then(() => {
       return this._runElevatedInternal(cmd, friendlyName)
-    }).catch(() => {})
+    })
+    this._elevationQueue = current.catch((err) => ({
+      success: false,
+      error: err && err.message ? err.message : `${friendlyName}失败`
+    }))
     return this._elevationQueue
   }
 
@@ -299,7 +303,7 @@ class ElevationManager {
     try {
       // 用 Start-Process 启动 powershell，确保 PowerShell 进程自身可见
       // 等待最多 120 秒（UAC 等待 + 执行时间）
-      const psOutput = execSync(
+      const psOutput = cp.execSync(
         `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command "${psCmd.replace(/"/g, '\\"')}"`,
         { encoding: 'utf8', timeout: 120000, windowsHide: false }
       )
@@ -419,7 +423,7 @@ class ElevationManager {
 
       fs.writeFileSync(vbsFile, vbsContent, 'utf8')
 
-      execSync(`mshta "${vbsFile}"`, {
+      cp.execSync(`mshta "${vbsFile}"`, {
         encoding: 'utf8',
         timeout: 120000,
         windowsHide: true

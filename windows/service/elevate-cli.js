@@ -170,19 +170,19 @@ function install() {
 
   svc.on('invalidinstallation', () => {
     log('ERROR', '安装无效：缺少 winsw.exe 或 .xml')
-    settle(1, 'INVALID_INSTALL')
+    return settle(1, 'INVALID_INSTALL')
   })
 
   svc.on('error', (err) => {
     log('ERROR', 'Service.install 出错: ' + (err && err.message || err))
-    settle(1, 'ERROR')
+    return settle(1, 'ERROR')
   })
 
   try {
     svc.install()
   } catch (e) {
     log('ERROR', '调用 svc.install() 异常: ' + safeError(e))
-    settle(1, 'INVOKE_FAILED')
+    return settle(1, 'INVOKE_FAILED')
   }
 }
 
@@ -281,7 +281,7 @@ function uninstall() {
       log('INFO', '服务未安装（SCM 中不存在）')
     } else {
       log('ERROR', 'sc delete 失败: ' + msg)
-      exitWith(1, 'ERROR')
+      return exitWith(1, 'ERROR')
     }
   }
 
@@ -289,7 +289,7 @@ function uninstall() {
   try { fs.rmSync(path.join(SERVICE_APP_DIR, 'daemon'), { recursive: true, force: true }) } catch (e) {}
 
   log('INFO', '卸载完成')
-  exitWith(0, 'OK')
+  return exitWith(0, 'OK')
 }
 
 /**
@@ -315,7 +315,7 @@ function start() {
   try {
     execSync(`net start "${SVC_ID}"`, { stdio: 'pipe', timeout: 30000 })
     log('INFO', '服务启动成功')
-    exitWith(0, 'OK')
+    return exitWith(0, 'OK')
   } catch (e) {
     // net start 失败时，用 sc query 验证实际状态
     // 不同 Windows 版本的错误码可能不同，sc query 更可靠
@@ -327,7 +327,7 @@ function start() {
       }
     } catch (q) {}
     log('ERROR', '启动失败: ' + safeError(e))
-    exitWith(1, 'ERROR')
+    return exitWith(1, 'ERROR')
   }
 }
 
@@ -336,7 +336,7 @@ function stop() {
   try {
     execSync(`net stop "${SVC_ID}"`, { stdio: 'pipe', timeout: 30000 })
     log('INFO', '服务停止成功')
-    exitWith(0, 'OK')
+    return exitWith(0, 'OK')
   } catch (e) {
     // net stop 失败时，用 sc query 验证实际状态
     try {
@@ -347,7 +347,7 @@ function stop() {
       }
     } catch (q) {}
     log('ERROR', '停止失败: ' + safeError(e))
-    exitWith(1, 'ERROR')
+    return exitWith(1, 'ERROR')
   }
 }
 
@@ -370,7 +370,7 @@ function status() {
       return exitWith(0, 'OK')
     }
     log('ERROR', '查询失败: ' + e.message)
-    exitWith(1, 'ERROR')
+    return exitWith(1, 'ERROR')
   }
 }
 

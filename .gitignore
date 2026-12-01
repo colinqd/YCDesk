@@ -77,9 +77,19 @@ linux/data/*.json
 
 # Linux
 linux/wget-log
+linux/coverage/
+linux/ycdesk-linux-*/
+
+# Windows & Root test coverage / cache
+coverage/
+windows/coverage/
+temp-ci/
+.eslintcache
 
 # Trae IDE docs
 .trae/
 
 # Server GUI build
+server-gui/dist_new/
 server-gui-build/
+

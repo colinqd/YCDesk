@@ -1,8 +1,7 @@
-let online = navigator.onLine
+let online = typeof navigator !== 'undefined' ? navigator.onLine : true
 let connectionQuality = 'unknown'
-let lastPingTime = 0
-let pingInterval = null
 let qualityCheckInterval = null
+let customProbeUrl = null
 
 const QUALITY_THRESHOLDS = {
   EXCELLENT: 50,
@@ -28,7 +27,8 @@ function notifyListeners(event, data) {
   })
 }
 
-function init() {
+function init(options = {}) {
+  customProbeUrl = typeof options.probeUrl === 'string' && options.probeUrl ? options.probeUrl : null
   window.addEventListener('online', handleOnline)
   window.addEventListener('offline', handleOffline)
   
@@ -74,40 +74,57 @@ function stopQualityCheck() {
   }
 }
 
+function classifyLatency(latency) {
+  if (latency < QUALITY_THRESHOLDS.EXCELLENT) return 'excellent'
+  if (latency < QUALITY_THRESHOLDS.GOOD) return 'good'
+  if (latency < QUALITY_THRESHOLDS.FAIR) return 'fair'
+  return 'poor'
+}
+
 async function checkConnectionQuality() {
-  if (!navigator.onLine) {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
     connectionQuality = 'offline'
     notifyListeners('quality-change', { quality: connectionQuality })
     return
   }
-  
+
+  const probeUrl = customProbeUrl || (
+    typeof window !== 'undefined' &&
+    window.location &&
+    /^https?:$/i.test(window.location.protocol)
+      ? `${window.location.origin}/health`
+      : null
+  )
+
+  if (!probeUrl) {
+    const conn = typeof navigator !== 'undefined' ? (navigator.connection || navigator.mozConnection || navigator.webkitConnection) : null
+    if (conn && typeof conn.rtt === 'number' && conn.rtt > 0) {
+      connectionQuality = classifyLatency(conn.rtt)
+      notifyListeners('quality-change', { quality: connectionQuality, latency: conn.rtt })
+    } else {
+      connectionQuality = 'good'
+      notifyListeners('quality-change', { quality: connectionQuality })
+    }
+    return
+  }
+
   try {
     const start = performance.now()
-    
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), 5000)
-    
-    const response = await fetch('https://www.google.com/favicon.ico', {
-      method: 'HEAD',
-      mode: 'no-cors',
-      cache: 'no-cache',
-      signal: controller.signal
-    })
-    
-    clearTimeout(timeoutId)
-    
-    const latency = performance.now() - start
-    
-    if (latency < QUALITY_THRESHOLDS.EXCELLENT) {
-      connectionQuality = 'excellent'
-    } else if (latency < QUALITY_THRESHOLDS.GOOD) {
-      connectionQuality = 'good'
-    } else if (latency < QUALITY_THRESHOLDS.FAIR) {
-      connectionQuality = 'fair'
-    } else {
-      connectionQuality = 'poor'
+
+    try {
+      await fetch(probeUrl, {
+        method: 'HEAD',
+        cache: 'no-cache',
+        signal: controller.signal
+      })
+    } finally {
+      clearTimeout(timeoutId)
     }
-    
+
+    const latency = performance.now() - start
+    connectionQuality = classifyLatency(latency)
     notifyListeners('quality-change', { quality: connectionQuality, latency })
   } catch (error) {
     connectionQuality = 'unknown'
@@ -162,15 +179,17 @@ function destroy() {
   listeners.clear()
 }
 
-module.exports = {
-  init,
-  destroy,
-  isOnline,
-  getQuality,
-  addNetworkListener,
-  calculateReconnectDelay,
-  getQualityIcon,
-  getQualityText,
-  startQualityCheck,
-  stopQualityCheck
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    init,
+    destroy,
+    isOnline,
+    getQuality,
+    addNetworkListener,
+    calculateReconnectDelay,
+    getQualityIcon,
+    getQualityText,
+    startQualityCheck,
+    stopQualityCheck
+  }
 }

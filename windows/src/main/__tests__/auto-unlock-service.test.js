@@ -19,7 +19,7 @@
  * 拦截 require 调用实现 mock。
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 import Module from 'module'
 
 // 禁用 setImmediate 异步，使其同步执行以简化测试
@@ -75,11 +75,13 @@ Module._load = function (request, parent, isMain) {
       screen: { getPrimaryDisplay: screenGetPrimaryDisplay },
     }
   }
-  // Mock os
+  // Mock os (保留真实 os 方法如 tmpdir，防止影响其他模块)
   if (request === 'os') {
+    const realOs = originalLoad.call(this, 'os', parent, isMain)
     return {
+      ...realOs,
       userInfo: osUserInfo,
-      default: { userInfo: osUserInfo },
+      default: { ...realOs, userInfo: osUserInfo },
     }
   }
   // Mock robotjs
@@ -173,6 +175,10 @@ function getIpcHandler(channel) {
 // ============================================================
 
 describe('AutoUnlockService', () => {
+  afterAll(() => {
+    Module._load = originalLoad
+  })
+
   beforeEach(() => {
     // 重置服务状态
     service.isLocked = false

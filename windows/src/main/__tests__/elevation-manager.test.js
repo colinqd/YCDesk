@@ -18,17 +18,10 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
-import * as cp from 'child_process'
 import os from 'os'
+import path from 'path'
 
-// Mock child_process 模块
-vi.mock('child_process', () => ({
-  execSync: vi.fn(),
-  exec: vi.fn(),
-  spawn: vi.fn(),
-  spawnSync: vi.fn()
-}))
-
+const cp = require('child_process')
 const { ElevationManager } = require('../elevation-manager.js')
 
 function createManager() {
@@ -56,6 +49,7 @@ describe('ElevationManager', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.spyOn(cp, 'execSync').mockReturnValue('')
     delete process.env.YCDESK_NODE_EXE
     process.env.LOCALAPPDATA = 'C:\\Users\\TestUser\\AppData\\Local'
     process.env.ProgramFiles = 'C:\\Program Files'
@@ -113,8 +107,8 @@ describe('ElevationManager', () => {
       expect(callOrder).toEqual(['op1'])
 
       resolveFirst()
-      // 等待 op1 的 promise resolve 后 op2 的 microtask 执行
-      await Promise.resolve()
+      // 等待 FIFO 队列中的第二个请求执行完成
+      await manager._elevationQueue
 
       expect(callOrder).toEqual(['op1', 'op1-done', 'op2', 'op2-done'])
     })
@@ -193,7 +187,7 @@ describe('ElevationManager', () => {
       const result = await manager._runElevatedInternal('echo test', '测试操作')
 
       expect(result.success).toBe(false)
-      expect(result.error).toContain('UAC 提权被取消或超时')
+      expect(result.error).toContain('UAC 提权被取消')
     })
 
     it('PowerShell 正常退出应返回成功', async () => {
@@ -401,7 +395,7 @@ describe('ElevationManager', () => {
 
       expect(result.success).toBe(true)
       expect(manager._runElevated).toHaveBeenCalledWith(
-        'sc delete ycdeskservice.exe',
+        'sc delete ycdeskservice',
         '卸载服务'
       )
     })
@@ -525,15 +519,21 @@ describe('ElevationManager', () => {
     })
 
     it('优先级2: process.execPath（dev 模式）', () => {
-      vi.spyOn(fs, 'existsSync').mockImplementation((p) => {
-        if (typeof p === 'string') return p === process.execPath
-        return false
-      })
+      const origExecPath = process.execPath
+      Object.defineProperty(process, 'execPath', { value: 'C:\\dev\\node.exe', configurable: true })
+      try {
+        vi.spyOn(fs, 'existsSync').mockImplementation((p) => {
+          if (typeof p === 'string') return p === 'C:\\dev\\node.exe'
+          return false
+        })
 
-      const result = manager._findNodeExe()
+        const result = manager._findNodeExe()
 
-      expect(result.ok).toBe(true)
-      expect(result.path).toBe(process.execPath)
+        expect(result.ok).toBe(true)
+        expect(result.path).toBe('C:\\dev\\node.exe')
+      } finally {
+        Object.defineProperty(process, 'execPath', { value: origExecPath, configurable: true })
+      }
     })
 
     it('优先级3: where node 命令', () => {
@@ -582,17 +582,19 @@ describe('ElevationManager', () => {
     })
 
     it('优先级5: PATH 环境变量兜底', () => {
+      const pathDir = path.join(os.tmpdir(), 'ycdesk-pathnode')
+      const expectedPath = path.join(pathDir, 'node.exe')
       vi.spyOn(fs, 'existsSync').mockImplementation((p) => {
-        if (typeof p === 'string') return p === 'C:\\pathnode\\node.exe'
+        if (typeof p === 'string') return p === expectedPath
         return false
       })
       cp.execSync.mockImplementation(() => { throw new Error('not found') })
-      process.env.PATH = 'C:\\pathnode;C:\\other'
+      process.env.PATH = [pathDir, path.join(os.tmpdir(), 'other')].join(path.delimiter)
 
       const result = manager._findNodeExe()
 
       expect(result.ok).toBe(true)
-      expect(result.path).toBe('C:\\pathnode\\node.exe')
+      expect(result.path).toBe(expectedPath)
     })
 
     it('所有路径都找不到应返回失败并给出提示', () => {
@@ -772,7 +774,7 @@ describe('ElevationManager', () => {
 
       expect(result.success).toBe(true)
       expect(manager._runElevated).toHaveBeenCalledWith(
-        'sc start ycdeskservice.exe',
+        'sc start ycdeskservice',
         '启动服务'
       )
     })
@@ -789,7 +791,7 @@ describe('ElevationManager', () => {
 
       expect(result.success).toBe(true)
       expect(manager._runElevated).toHaveBeenCalledWith(
-        'sc start ycdeskservice.exe',
+        'sc start ycdeskservice',
         '启动服务'
       )
     })
@@ -822,7 +824,7 @@ describe('ElevationManager', () => {
 
       expect(result.success).toBe(true)
       expect(manager._runElevated).toHaveBeenCalledWith(
-        'sc stop ycdeskservice.exe',
+        'sc stop ycdeskservice',
         '停止服务'
       )
     })

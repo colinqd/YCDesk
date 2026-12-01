@@ -1,6 +1,6 @@
 import s from './state.js'
 import { io } from 'socket.io-client'
-import { registerPlugin } from '@capacitor/core'
+import { Capacitor, registerPlugin } from '@capacitor/core'
 import '../shared/config.js'
 
 const TCPSocket = registerPlugin('TCPSocket')
@@ -38,8 +38,7 @@ function isIpAddress(str) {
 async function resolveHostname(hostname) {
   const log = typeof window.log === 'function' ? window.log : console.log
   
-  if (isIpAddress(hostname)) {
-    log('输入的是IP地址，无需DNS解析: ' + hostname)
+  if (isIpAddress(hostname) || !Capacitor.isNativePlatform()) {
     return { success: true, ipAddress: hostname, hostname: hostname, isResolved: false }
   }
   

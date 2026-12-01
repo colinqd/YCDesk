@@ -52,7 +52,7 @@ function log(level, message, data) {
   if (logger && typeof logger[level] === 'function') {
     logger[level](message, data)
   } else if (level === 'error') {
-    console.error('[InputHandler] ${message}', data || '')
+    console.error(`[InputHandler] ${message}`, data || '')
   }
 }
 
@@ -97,6 +97,10 @@ function getRobotKey(code) {
 }
 
 function resetAllInputState() {
+  const prevModifiers = { ...pressedModifiers }
+  const prevButtons = { ...pressedButtons }
+  const prevKeys = Array.from(pressedKeys)
+
   pressedModifiers = {
     Control: false,
     Shift: false,
@@ -113,12 +117,34 @@ function resetAllInputState() {
   wheelAccumulatorX = 0
 
   if (robot) {
-    try {
-      if (pressedModifiers.Control) robot.keyToggle('control', 'up')
-      if (pressedModifiers.Shift) robot.keyToggle('shift', 'up')
-      if (pressedModifiers.Alt) robot.keyToggle('alt', 'up')
-      if (pressedModifiers.Meta) robot.keyToggle('command', 'up')
-    } catch (e) { /* 按键复位失败，状态已重置 */ }
+    for (const btn of ['left', 'right', 'middle']) {
+      if (prevButtons[btn]) {
+        try {
+          robot.mouseToggle('up', btn)
+        } catch (e) {
+          log('error', `释放鼠标按键失败 (${btn}):`, e.message)
+        }
+      }
+    }
+    for (const keyName of prevKeys) {
+      try {
+        robot.keyToggle(keyName, 'up')
+      } catch (e) {
+        log('error', `释放按键失败 (${keyName}):`, e.message)
+      }
+    }
+    if (prevModifiers.Control) {
+      try { robot.keyToggle('control', 'up') } catch (e) { log('error', '释放 Control 失败:', e.message) }
+    }
+    if (prevModifiers.Shift) {
+      try { robot.keyToggle('shift', 'up') } catch (e) { log('error', '释放 Shift 失败:', e.message) }
+    }
+    if (prevModifiers.Alt) {
+      try { robot.keyToggle('alt', 'up') } catch (e) { log('error', '释放 Alt 失败:', e.message) }
+    }
+    if (prevModifiers.Meta) {
+      try { robot.keyToggle('command', 'up') } catch (e) { log('error', '释放 Meta 失败:', e.message) }
+    }
   }
 }
 

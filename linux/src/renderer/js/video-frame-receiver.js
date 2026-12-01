@@ -174,7 +174,7 @@ class VideoFrameReceiver {
       } else {
         var count = byte
         i++
-        for (var j = 0; j < count && i < compressed.length; j++) {
+        for (var k = 0; k < count && i < compressed.length; k++) {
           result.push(compressed[i])
           i++
         }

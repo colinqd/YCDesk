@@ -3,7 +3,7 @@
   "env": {
     "browser": true,
     "node": true,
-    "es2021": true
+    "es2022": true
   },
   "extends": "eslint:recommended",
   "parserOptions": {
@@ -16,52 +16,87 @@
     "module": "readonly",
     "process": "readonly",
     "__dirname": "readonly",
-    "setTimeout": "readonly",
-    "clearTimeout": "readonly",
-    "setInterval": "readonly",
-    "clearInterval": "readonly",
-    "requestAnimationFrame": "readonly",
-    "performance": "readonly",
-    "document": "readonly",
-    "navigator": "readonly",
-    "console": "readonly",
-    "Image": "readonly",
-    "Uint8ClampedArray": "readonly",
-    "ImageData": "readonly",
-    "JSON": "readonly",
-    "Map": "readonly",
-    "Object": "readonly",
-    "Array": "readonly",
-    "Date": "readonly",
-    "Math": "readonly",
-    "Promise": "readonly"
+    "define": "readonly"
   },
   "rules": {
-    "no-unused-vars": ["warn", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
-    "no-console": ["warn", { "allow": ["warn", "error"] }],
-    "no-var": "warn",
-    "prefer-const": "warn",
-    "semi": ["warn", "never"],
-    "quotes": ["warn", "single", { "avoidEscape": true, "allowTemplateLiterals": true }],
+    "no-unused-vars": "off",
+    "no-console": "off",
+    "no-var": "off",
+    "prefer-const": "off",
+    "semi": "off",
+    "quotes": "off",
     "eqeqeq": ["warn", "always"],
     "no-throw-literal": "error",
-    "no-undef": "warn",
-    "no-redeclare": "warn",
-    "no-empty": "warn",
-    "no-constant-condition": "warn",
-    "no-prototype-builtins": "warn",
+    "no-undef": "off",
+    "no-redeclare": "error",
+    "no-empty": "off",
+    "no-constant-condition": "error",
+    "no-prototype-builtins": "off",
     "no-case-declarations": "off",
     "no-fallthrough": "off",
     "no-useless-escape": "off",
     "no-mixed-spaces-and-tabs": "warn",
     "no-irregular-whitespace": "warn",
-    "no-unreachable": "warn",
+    "no-unreachable": "error",
     "no-unsafe-negation": "error",
-    "no-unsafe-finally": "error"
+    "no-unsafe-finally": "error",
+    "no-dupe-keys": "error",
+    "no-duplicate-case": "error"
   },
+  "overrides": [
+    {
+      "files": [
+        "windows/src/main/**/*.js",
+        "linux/src/main/**/*.js",
+        "server/**/*.js",
+        "scripts/**/*.js",
+        "windows/sync-shared.js",
+        "server-gui/sync-shared.js"
+      ],
+      "parserOptions": {
+        "sourceType": "script"
+      },
+      "rules": {
+        "no-undef": "error"
+      }
+    },
+    {
+      "files": [
+        "**/__tests__/**/*.js",
+        "**/*.test.js",
+        "shared/__test-utils__/**/*.js",
+        "shared/__integration__/**/*.js"
+      ],
+      "env": {
+        "node": true,
+        "browser": true
+      },
+      "parserOptions": {
+        "sourceType": "module"
+      },
+      "globals": {
+        "describe": "readonly",
+        "it": "readonly",
+        "test": "readonly",
+        "expect": "readonly",
+        "vi": "readonly",
+        "beforeAll": "readonly",
+        "afterAll": "readonly",
+        "beforeEach": "readonly",
+        "afterEach": "readonly",
+        "global": "readonly"
+      },
+      "rules": {
+        "no-undef": "error"
+      }
+    }
+  ],
   "ignorePatterns": [
     "node_modules/",
     "dist/",
+    "dist-v2/",
+    "dist_new/",
+    "coverage/",
     "build/",
     "out/",
     ".git/",

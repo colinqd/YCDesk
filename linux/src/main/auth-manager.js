@@ -37,7 +37,7 @@ function clearPassword() {
 
 function verifyPassword(password) {
   if (!connectionPassword) {
-    return true
+    return { success: true, noPasswordSet: true }
   }
 
   if (lockoutUntil > 0) {
@@ -53,8 +53,11 @@ function verifyPassword(password) {
     return { success: false, error: '密码格式无效' }
   }
 
-  // timingSafeEqual 要求两个 Buffer 长度相同，长度不同时直接返回 false
-  if (password.length !== connectionPassword.length) {
+  const pwdBuf = Buffer.from(password, 'utf8')
+  const targetBuf = Buffer.from(connectionPassword, 'utf8')
+
+  // timingSafeEqual 要求两个 Buffer 字节长度相同，防止 UTF-8 多字节字符长度不一致抛异常
+  if (pwdBuf.length !== targetBuf.length) {
     failedAttempts++
     if (failedAttempts >= MAX_ATTEMPTS) {
       lockoutUntil = Date.now() + LOCKOUT_DURATION
@@ -63,10 +66,7 @@ function verifyPassword(password) {
     return { success: false, error: '密码错误', remainingAttempts: MAX_ATTEMPTS - failedAttempts }
   }
 
-  const isValid = crypto.timingSafeEqual(
-    Buffer.from(password, 'utf8'),
-    Buffer.from(connectionPassword, 'utf8')
-  )
+  const isValid = crypto.timingSafeEqual(pwdBuf, targetBuf)
 
   if (!isValid) {
     failedAttempts++

@@ -1,4 +1,4 @@
-const { execSync, spawn } = require('child_process');
+const childProcess = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -22,123 +22,83 @@ class SharedMemoryManager {
      */
     async writePassword(password) {
         logger.info('[SharedMemoryManager] 写入密码到共享内存...');
-        
+        if (!password || typeof password !== 'string') {
+            return { success: false, error: '密码不能为空' };
+        }
+
+        const tempPs1 = path.join(os.tmpdir(), `ycdesk_shm_${Date.now()}.ps1`);
         try {
-            // 使用 temp ps1 脚本来实现，不需要编译 C++ 这么复杂
-            // 先用简单的 PowerShell + C++ 临时文件方案
-            const tempPs1 = path.join(os.tempdir(), `ycdesk_shm_${Date.now()}.ps1`);
-            const tempCpp = path.join(os.tempdir(), `ycdesk_shm_helper.cpp`);
-            
-            const cppCode = `
-#include <windows.h>
-#include <iostream>
-#include <string>
-
-int main(int argc, char* argv[]) {
-    if (argc < 2) {
-        return 1;
-    }
-    
-    std::string password = argv[1];
-    
-    // 创建共享内存
-    HANDLE hMapFile = CreateFileMappingA(
-        INVALID_HANDLE_VALUE,
-        NULL,
-        PAGE_READWRITE,
-        0,
-        4096,
-        "Global\\\\YCDeskUnlockCredentials");
-    
-    if (hMapFile == NULL) {
-        return 2;
-    }
-    
-    char* pBuf = (char*)MapViewOfFile(
-        hMapFile,
-        FILE_MAP_ALL_ACCESS,
-        0,
-        0,
-        4096);
-    
-    if (pBuf == NULL) {
-        CloseHandle(hMapFile);
-        return 3;
-    }
-    
-    // 写入密码
-    CopyMemory((PVOID)pBuf, password.c_str(), password.size() + 1);
-    
-    UnmapViewOfFile(pBuf);
-    // 不关闭句柄，保持共享内存打开
-    // CloseHandle(hMapFile);
-    
-    return 0;
-}
-`;
-            
             const ps1Code = `
-# 临时 PowerShell 脚本
-# 先检查是否有 cl.exe，如果没有，先用简单的内存映射方案
-# 先用简单的方案，通过文件作为中介
+$password = $env:YCDESK_SHM_SECRET
+if ([string]::IsNullOrEmpty($password)) {
+    Write-Error "MISSING_SECRET"
+    exit 1
+}
 
-$tempFile = "$env:TEMP\\ycdesk_unlock_password.dat"
-$password = "${password}"
-[System.IO.File]::WriteAllText($tempFile, $password)
-
-# 尝试使用 .NET MemoryMappedFiles
 try {
     Add-Type -TypeDefinition @'
     using System;
     using System.IO.MemoryMappedFiles;
     using System.Text;
-    
+
     public class SharedMemoryHelper {
         public static void Write(string name, string data) {
             using (var mmf = MemoryMappedFile.CreateOrOpen(name, 4096)) {
                 using (var stream = mmf.CreateViewStream()) {
-                    byte[] buffer = Encoding.UTF8.GetBytes(data + '\\0');
+                    byte[] buffer = Encoding.UTF8.GetBytes(data + "\\0");
                     stream.Write(buffer, 0, buffer.Length);
+                    Array.Clear(buffer, 0, buffer.Length);
                 }
             }
         }
     }
 '@
-    
     [SharedMemoryHelper]::Write("Global\\YCDeskUnlockCredentials", $password)
     Write-Host "SUCCESS_MEMORY_MAPPED"
 }
 catch {
-    Write-Host "SUCCESS_FILE: $tempFile"
+    Write-Error $_.Exception.Message
+    exit 1
+}
+finally {
+    $env:YCDESK_SHM_SECRET = $null
 }
 `;
 
-            fs.writeFileSync(tempPs1, ps1Code);
-            
-            const psPath = path.join(process.env.SystemRoot || 'C:\\Windows', 
+            fs.writeFileSync(tempPs1, ps1Code, { encoding: 'utf8', mode: 0o600 });
+
+            const psPath = path.join(process.env.SystemRoot || 'C:\\Windows',
                 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-            
+
+            const childEnv = { ...process.env, YCDESK_SHM_SECRET: password };
+
             const result = await new Promise((resolve) => {
-                const proc = spawn(psPath, [
+                const proc = childProcess.spawn(psPath, [
                     '-NoProfile',
                     '-ExecutionPolicy', 'Bypass',
                     '-File', tempPs1
                 ], {
-                    windowsHide: true
+                    windowsHide: true,
+                    env: childEnv
                 });
-                
+
                 let stdout = '';
+                let stderr = '';
                 proc.stdout.on('data', (data) => {
                     stdout += data.toString();
                 });
-                
+                proc.stderr.on('data', (data) => {
+                    stderr += data.toString();
+                });
+
                 proc.on('close', (code) => {
                     resolve({
                         success: code === 0,
-                        output: stdout
+                        output: stdout.trim(),
+                        ...(code !== 0 && stderr ? { error: stderr.trim() } : {})
                     });
                 });
-                
+
                 proc.on('error', (err) => {
                     resolve({
                         success: false,
@@ -146,34 +106,46 @@ catch {
                     });
                 });
             });
-            
-            logger.info('[SharedMemoryManager] 结果:', result);
-            
-            try { fs.unlinkSync(tempPs1); } catch (e) {}
-            
-            return result;
+
+            if (result.success) {
+                return result;
+            }
+
+            // 共享内存不可用时回退到受限临时文件
+            return await this.writePasswordSimple(password);
         }
         catch (error) {
-            logger.error('[SharedMemoryManager] 错误:', error);
+            logger.error('[SharedMemoryManager] 错误:', error.message);
             return {
                 success: false,
                 error: error.message
             };
+        } finally {
+            try {
+                if (fs.existsSync(tempPs1)) {
+                    fs.unlinkSync(tempPs1);
+                }
+            } catch (e) {}
         }
     }
 
     /**
-     * 简单的密码写入（通过文件）
+     * 简单的密码写入（受限权限的临时文件）
      * 这是保底方案
      */
     async writePasswordSimple(password) {
         try {
+            if (!password || typeof password !== 'string') {
+                return { success: false, error: '密码不能为空' };
+            }
             const tempFile = path.join(os.tmpdir(), 'ycdesk_unlock_password.dat');
-            fs.writeFileSync(tempFile, password, 'utf8');
-            logger.info('[SharedMemoryManager] 密码已写入文件:', tempFile);
+            const buf = Buffer.from(password, 'utf8');
+            fs.writeFileSync(tempFile, buf, { mode: 0o600 });
+            buf.fill(0);
+            logger.info('[SharedMemoryManager] 密码已安全写入临时文件');
             return { success: true };
         } catch (error) {
-            logger.error('[SharedMemoryManager] 错误:', error);
+            logger.error('[SharedMemoryManager] 错误:', error.message);
             return { success: false, error: error.message };
         }
     }
@@ -185,12 +157,18 @@ catch {
         try {
             const tempFile = path.join(os.tmpdir(), 'ycdesk_unlock_password.dat');
             if (fs.existsSync(tempFile)) {
+                try {
+                    const size = fs.statSync(tempFile).size;
+                    if (size > 0) {
+                        fs.writeFileSync(tempFile, Buffer.alloc(size, 0));
+                    }
+                } catch (e) {}
                 fs.unlinkSync(tempFile);
             }
             logger.info('[SharedMemoryManager] 密码已清除');
             return { success: true };
         } catch (error) {
-            logger.error('[SharedMemoryManager] 错误:', error);
+            logger.error('[SharedMemoryManager] 错误:', error.message);
             return { success: false, error: error.message };
         }
     }

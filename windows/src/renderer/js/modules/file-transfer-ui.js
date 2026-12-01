@@ -8,7 +8,7 @@
  * - UI 渲染（进度面板、toast 通知）
  */
 
-;(function () {
+(function () {
   var CHUNK_SIZE = 16 * 1024 // 16KB
 
   var FileTransferManager = {

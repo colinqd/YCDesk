@@ -1,6 +1,6 @@
 import s from './state.js'
 import { MatrixTransformer } from '../shared/components/matrix-transformer.js'
-import { registerPlugin } from '@capacitor/core'
+import { Capacitor, registerPlugin } from '@capacitor/core'
 import { handleReceivedInput } from './input-executor.js'
 import { wsSend, sendDirectMessage } from './signaling.js'
 
@@ -280,13 +280,15 @@ async function handleDirectOffer(offer) {
     
     setupOnDataChannelHandler(s.directPeerConnection)
 
-    // 被控端：启用InputExecutor被控模式
-    try {
-      const _InputExecutor = registerPlugin('InputExecutor')
-      await _InputExecutor.setControlledMode({ enabled: true })
-      log('直连被控端 InputExecutor被控模式已启用')
-    } catch (e) {
-      log('直连被控端 设置InputExecutor模式失败: ' + e.message)
+    // 被控端：启用InputExecutor被控模式（仅原生平台）
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const _InputExecutor = registerPlugin('InputExecutor')
+        await _InputExecutor.setControlledMode({ enabled: true })
+        log('直连被控端 InputExecutor被控模式已启用')
+      } catch (e) {
+        log('直连被控端 设置InputExecutor模式失败: ' + e.message)
+      }
     }
     
     await s.directPeerConnection.setRemoteDescription(new RTCSessionDescription(offer))
@@ -675,12 +677,14 @@ async function handleOffer(data) {
     await createPeerConnection()
   }
   
-  try {
-    const _InputExecutor = registerPlugin('InputExecutor')
-    await _InputExecutor.setControlledMode({ enabled: true })
-    log('[Android信令模式-被控端] InputExecutor被控模式已启用')
-  } catch (e) {
-    log('[Android信令模式-被控端] 设置InputExecutor模式失败: ' + e.message)
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const _InputExecutor = registerPlugin('InputExecutor')
+      await _InputExecutor.setControlledMode({ enabled: true })
+      log('[Android信令模式-被控端] InputExecutor被控模式已启用')
+    } catch (e) {
+      log('[Android信令模式-被控端] 设置InputExecutor模式失败: ' + e.message)
+    }
   }
   
   try {
@@ -723,6 +727,26 @@ let screenCaptureInterval = null
 async function startScreenCaptureForWebRTC(pc) {
   const log = typeof window.log === 'function' ? window.log : console.log
   try {
+    if (!Capacitor.isNativePlatform()) {
+      if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+        screenCaptureStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+        const videoTrack = screenCaptureStream.getVideoTracks()[0]
+        if (videoTrack) {
+          const senders = pc.getSenders()
+          const videoSender = senders.find(sender => sender.track && sender.track.kind === 'video')
+          if (videoSender) {
+            await videoSender.replaceTrack(videoTrack)
+          } else {
+            pc.addTrack(videoTrack, screenCaptureStream)
+          }
+          log('[ScreenCapture] 浏览器屏幕捕获已启动')
+        }
+      } else {
+        log('[ScreenCapture] 当前浏览器不支持屏幕共享')
+      }
+      return
+    }
+
     // 请求屏幕录制权限
     const permResult = await ScreenCapture.requestPermission()
     if (!permResult.success) {
@@ -852,9 +876,11 @@ function stopScreenCaptureStream() {
   }
   
   // 停止原生屏幕捕获
-  ScreenCapture.stopCapture().catch(e => {
-    log('[ScreenCapture] 停止捕获失败: ' + e.message)
-  })
+  if (Capacitor.isNativePlatform()) {
+    ScreenCapture.stopCapture().catch(e => {
+      log('[ScreenCapture] 停止捕获失败: ' + e.message)
+    })
+  }
   
   log('[ScreenCapture] 屏幕捕获流已停止')
 }

@@ -11,26 +11,17 @@ const CONFIG = {
   stunServers: [
     'stun:stun.l.google.com:19302',
     'stun:stun1.l.google.com:19302',
-    'stun:stun2.l.google.com:19302',
-    'stun:stun3.l.google.com:19302',
-    'stun:stun.stunprotocol.org:3478',
-    'stun:stun.voxgratia.org:3478',
-    'stun:stun.voip.eutelia.it:3478',
-    'stun:stun.services.mozilla.com:3478',
-    'stun:stunserver.org:3478',
-    'stun:stun.softjoys.com:3478',
-    'stun:stun.voipbuster.com:3478',
-    'stun:global.stun.twilio.com:3478'
+    'stun:stun2.l.google.com:19302'
   ],
   turnServers: [
     // 部署 coturn 后替换为实际地址（对称NAT穿透必需）
     // { urls: 'turn:your-turn-server.com:3478', username: 'ycdesk', credential: 'your-password' }
   ],
   defaultPort: 8080,
-  heartbeatInterval: 5000,
+  heartbeatInterval: 3000,
   maxReconnectAttempts: 10,
-  baseReconnectDelay: 1000,
-  reconnectDelay: 1000,
+  baseReconnectDelay: 500,
+  reconnectDelay: 500,
   maxHistoryItems: 10,
   dataChannelMaxRetries: 3,
   dataChannelRetryInterval: 1000,
@@ -77,7 +68,7 @@ const CONFIG = {
     bundlePolicy: 'max-bundle',
     rtcpMuxPolicy: 'require',
     sdpSemantics: 'unified-plan',
-    iceCandidatePoolSize: 0,
+    iceCandidatePoolSize: 2,
     offerToReceiveAudio: false,
     offerToReceiveVideo: true,
     videoBitrateMax: 2500,
@@ -206,6 +197,92 @@ function normalizeServerUrl(url, preferSecure = null) {
 CONFIG.getIceConfig = getIceConfig
 CONFIG.getVideoConstraints = getVideoConstraints
 CONFIG.normalizeServerUrl = normalizeServerUrl
+
+// ─── 原子写入 & 备份恢复（仅 Node.js 环境） ──────────────────────────────
+
+let _fs = null
+let _path = null
+try {
+  _fs = require('fs')
+  _path = require('path')
+} catch (e) {
+  // 浏览器环境，忽略
+}
+
+/**
+ * 原子写入配置到文件
+ * 写入临时文件 → fsync → 原子重命名，防止写入中断导致文件损坏
+ *
+ * @param {string} configPath - 配置文件路径
+ * @param {Object} data - 配置数据
+ * @returns {Promise<{success: boolean, error?: string}>}
+ */
+async function atomicWriteConfig(configPath, data) {
+  if (!_fs || !_path) {
+    return { success: false, error: '仅 Node.js 环境支持' }
+  }
+  const tmpPath = configPath + '.tmp.' + Date.now()
+  try {
+    const json = JSON.stringify(data, null, 2)
+    await _fs.promises.writeFile(tmpPath, json, 'utf8')
+
+    // fsync 确保数据落盘
+    const fd = await _fs.promises.open(tmpPath, 'r')
+    await fd.sync()
+    await fd.close()
+
+    await _fs.promises.rename(tmpPath, configPath)
+    return { success: true }
+  } catch (error) {
+    // 清理临时文件
+    try { await _fs.promises.unlink(tmpPath) } catch (e) { /* 忽略 */ }
+    return { success: false, error: error.message }
+  }
+}
+
+/**
+ * 备份配置文件
+ *
+ * @param {string} configPath - 配置文件路径
+ * @returns {Promise<{success: boolean, backupPath?: string, error?: string}>}
+ */
+async function backupConfig(configPath) {
+  if (!_fs || !_path) {
+    return { success: false, error: '仅 Node.js 环境支持' }
+  }
+  const backupPath = configPath + '.bak'
+  try {
+    await _fs.promises.access(configPath)
+    await _fs.promises.copyFile(configPath, backupPath)
+    return { success: true, backupPath }
+  } catch (error) {
+    return { success: false, error: error.message }
+  }
+}
+
+/**
+ * 从备份恢复配置文件
+ *
+ * @param {string} configPath - 配置文件路径
+ * @returns {Promise<{success: boolean, error?: string}>}
+ */
+async function restoreConfig(configPath) {
+  if (!_fs || !_path) {
+    return { success: false, error: '仅 Node.js 环境支持' }
+  }
+  const backupPath = configPath + '.bak'
+  try {
+    await _fs.promises.access(backupPath)
+    await _fs.promises.copyFile(backupPath, configPath)
+    return { success: true }
+  } catch (error) {
+    return { success: false, error: error.message }
+  }
+}
+
+CONFIG.atomicWriteConfig = atomicWriteConfig
+CONFIG.backupConfig = backupConfig
+CONFIG.restoreConfig = restoreConfig
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = CONFIG

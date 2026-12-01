@@ -209,10 +209,10 @@ class ServiceIntegration extends EventEmitter {
     frameSocket.on('data', (chunk) => {
       this._frameBuffer = Buffer.concat([this._frameBuffer, chunk])
 
-      while (true) {
+      while (this._frameBuffer.length >= 24) {
         const header = decodeFrameHeader(this._frameBuffer)
         if (!header) {
-          const idx = this._frameBuffer.indexOf(Buffer.from('YCFR'))
+          const idx = this._frameBuffer.indexOf(Buffer.from('YCFR'), 1)
           if (idx === -1) { this._frameBuffer = Buffer.alloc(0); break }
           this._frameBuffer = this._frameBuffer.slice(idx)
           continue

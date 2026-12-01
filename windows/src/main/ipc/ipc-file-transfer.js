@@ -13,10 +13,36 @@ const crypto = require('crypto')
 const os = require('os')
 
 const CHUNK_SIZE = 16 * 1024 // 16KB per chunk
+const MAX_CHUNK_SIZE = 1024 * 1024 // 1MB max read chunk
 const DEFAULT_SAVE_DIR = path.join(os.homedir(), 'YCDesk_Files')
 
 // 文件句柄缓存（用于分块写入）
 const fileWriters = new Map()
+// 用户显式授权读取/写入的规范化路径集合
+const authorizedReadPaths = new Set()
+const authorizedWritePaths = new Set()
+
+function isPathInsideDir(targetPath, baseDir) {
+    if (typeof targetPath !== 'string' || !targetPath.trim()) return false
+    const resolvedTarget = path.resolve(targetPath)
+    const resolvedBase = path.resolve(baseDir)
+    return resolvedTarget.startsWith(resolvedBase + path.sep)
+}
+
+function isAuthorizedReadPath(targetPath) {
+    if (typeof targetPath !== 'string' || !targetPath.trim()) return false
+    return authorizedReadPaths.has(path.resolve(targetPath))
+}
+
+function isAuthorizedWritePath(targetPath) {
+    if (typeof targetPath !== 'string' || !targetPath.trim()) return false
+    const resolved = path.resolve(targetPath)
+    return authorizedWritePaths.has(resolved) || isPathInsideDir(resolved, DEFAULT_SAVE_DIR)
+}
+
+function isAuthorizedVerifyOrRevealPath(targetPath) {
+    return isAuthorizedReadPath(targetPath) || isAuthorizedWritePath(targetPath)
+}
 
 /**
  * 确保默认保存目录存在
@@ -45,16 +71,18 @@ async function selectFiles(options = {}) {
     }
 
     const files = await Promise.all(result.filePaths.map(async (filePath, index) => {
-        const stat = fs.statSync(filePath)
+        const resolved = path.resolve(filePath)
+        authorizedReadPaths.add(resolved)
+        const stat = fs.statSync(resolved)
         const totalChunks = Math.ceil(stat.size / CHUNK_SIZE)
         
         // 计算文件 SHA-256 哈希（用于接收端完整性校验）
-        const sha256 = await computeFileHash(filePath)
+        const sha256 = await computeFileHash(resolved)
         
         return {
             id: 'file_' + Date.now() + '_' + index,
-            name: path.basename(filePath),
-            path: filePath,
+            name: path.basename(resolved),
+            path: resolved,
             size: stat.size,
             totalChunks: totalChunks,
             chunkSize: CHUNK_SIZE,
@@ -82,11 +110,19 @@ function computeFileHash(filePath) {
  * 读取文件的指定数据块（返回 Base64）— 异步版本
  */
 async function readChunk(filePath, offset, size = CHUNK_SIZE) {
+    if (!isAuthorizedReadPath(filePath)) {
+        throw new Error('未授权读取该文件路径')
+    }
+    if (!Number.isInteger(offset) || offset < 0) {
+        throw new Error('无效的读取偏移量')
+    }
+    const safeSize = Number.isInteger(size) && size > 0 ? Math.min(size, MAX_CHUNK_SIZE) : CHUNK_SIZE
+
     let fileHandle
     try {
-        fileHandle = await fsPromises.open(filePath, 'r')
-        const buffer = Buffer.alloc(size)
-        const { bytesRead } = await fileHandle.read(buffer, 0, size, offset)
+        fileHandle = await fsPromises.open(path.resolve(filePath), 'r')
+        const buffer = Buffer.alloc(safeSize)
+        const { bytesRead } = await fileHandle.read(buffer, 0, safeSize, offset)
         return {
             data: buffer.slice(0, bytesRead).toString('base64'),
             bytesRead: bytesRead,
@@ -101,7 +137,8 @@ async function readChunk(filePath, offset, size = CHUNK_SIZE) {
  * 打开文件保存对话框
  */
 async function selectSavePath(options = {}) {
-    const defaultPath = path.join(ensureSaveDir(), options.suggestedName || 'received_file')
+    const safeSuggested = path.basename(String(options.suggestedName || 'received_file')) || 'received_file'
+    const defaultPath = path.join(ensureSaveDir(), safeSuggested)
     
     const result = await dialog.showSaveDialog({
         title: '保存接收到的文件',
@@ -111,21 +148,32 @@ async function selectSavePath(options = {}) {
         ]
     })
     
-    if (result.canceled) {
+    if (result.canceled || !result.filePath) {
         return { canceled: true, savePath: null }
     }
 
-    return { canceled: false, savePath: result.filePath }
+    const resolved = path.resolve(result.filePath)
+    authorizedWritePaths.add(resolved)
+    return { canceled: false, savePath: resolved }
 }
 
 /**
  * 创建文件写入句柄 — 异步版本
  */
 async function createFileWriter(fileId, savePath) {
+    if (typeof fileId !== 'string' || !fileId || fileId.length > 128) {
+        throw new Error('无效的 fileId')
+    }
+    if (!isAuthorizedWritePath(savePath)) {
+        throw new Error('未授权写入该文件路径')
+    }
+    const resolvedPath = path.resolve(savePath)
+    await fsPromises.mkdir(path.dirname(resolvedPath), { recursive: true })
+
     let fileHandle
     try {
-        fileHandle = await fsPromises.open(savePath, 'w')
-        const writer = { fileHandle, savePath, writtenBytes: 0 }
+        fileHandle = await fsPromises.open(resolvedPath, 'w')
+        const writer = { fileHandle, savePath: resolvedPath, writtenBytes: 0 }
         fileWriters.set(fileId, writer)
         return { success: true, fileId }
     } catch (e) {
@@ -143,6 +191,12 @@ async function writeChunk(fileId, base64Data, offset) {
     const writer = fileWriters.get(fileId)
     if (!writer) {
         throw new Error('文件写入器不存在: ' + fileId)
+    }
+    if (typeof base64Data !== 'string') {
+        throw new Error('无效的数据块格式')
+    }
+    if (!Number.isInteger(offset) || offset < 0) {
+        throw new Error('无效的写入偏移量')
     }
     
     const buffer = Buffer.from(base64Data, 'base64')
@@ -199,12 +253,17 @@ async function closeFileWriter(fileId, expectedSize, expectedSha256 = null) {
 function verifyFile(filePath, expectedSize) {
     return new Promise((resolve) => {
         try {
-            if (!fs.existsSync(filePath)) {
+            if (!isAuthorizedVerifyOrRevealPath(filePath)) {
+                resolve({ valid: false, reason: '未授权访问该文件路径' })
+                return
+            }
+            const resolved = path.resolve(filePath)
+            if (!fs.existsSync(resolved)) {
                 resolve({ valid: false, reason: '文件不存在' })
                 return
             }
             
-            const stat = fs.statSync(filePath)
+            const stat = fs.statSync(resolved)
             if (stat.size !== expectedSize) {
                 resolve({ valid: false, reason: '文件大小不匹配: expected=' + expectedSize + ', actual=' + stat.size })
                 return
@@ -229,7 +288,10 @@ function getSaveDir() {
  * 打开文件所在文件夹
  */
 function showItemInFolder(filePath) {
-    shell.showItemInFolder(filePath)
+    if (!isAuthorizedVerifyOrRevealPath(filePath)) {
+        throw new Error('未授权打开该文件路径')
+    }
+    shell.showItemInFolder(path.resolve(filePath))
 }
 
 function register(safeHandler, logFn) {
@@ -269,6 +331,29 @@ function register(safeHandler, logFn) {
         showItemInFolder(filePath)
         return { success: true }
     }, 'file-transfer:showInFolder'))
+
+    const { app } = require('electron')
+    if (app && typeof app.on === 'function') {
+        app.on('before-quit', () => {
+            for (const [id, writer] of fileWriters.entries()) {
+                try { writer.fileHandle.close() } catch (_) {}
+                fileWriters.delete(id)
+            }
+        })
+    }
 }
 
-module.exports = { register, CHUNK_SIZE, DEFAULT_SAVE_DIR }
+module.exports = {
+    register,
+    CHUNK_SIZE,
+    DEFAULT_SAVE_DIR,
+    readChunk,
+    createFileWriter,
+    writeChunk,
+    closeFileWriter,
+    verifyFile,
+    showItemInFolder,
+    isPathInsideDir,
+    isAuthorizedReadPath,
+    isAuthorizedWritePath
+}

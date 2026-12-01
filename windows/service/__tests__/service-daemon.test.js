@@ -1,4 +1,4 @@
-﻿﻿﻿﻿/**
+/**
  * YCDesk - Service Daemon 单元测试
  *
  * 测试 service-daemon.js 的启动/停止流程、互斥锁机制、配置加载函数。
@@ -97,11 +97,49 @@ vi.mock('child_process', () => ({
 // ============================================================================
 
 let start, stop, loadAutoConnectConfig, loadDeviceId
+let origModuleLoad = null
 
 describe('service-daemon 单元测试', () => {
   beforeAll(() => {
     // 在 require 模块之前启用 fake timers，确保模块内的 setInterval 使用 fake timers
     vi.useFakeTimers()
+
+    const Module = require('module')
+    origModuleLoad = Module._load
+    const mocks = {
+      fs: {
+        existsSync: mockExistsSync,
+        readFileSync: mockReadFileSync,
+        appendFileSync: mockAppendFileSync,
+        mkdirSync: mockMkdirSync,
+      },
+      os: {
+        homedir: () => 'C:\\Users\\test',
+      },
+      'node-windows': {
+        Service: vi.fn().mockImplementation(() => ({
+          on: vi.fn(),
+          start: vi.fn(),
+        })),
+      },
+      './pipe-server': MockPipeServer,
+      './signaling-client': MockSignalingClient,
+      './session-monitor': MockSessionMonitor,
+      child_process: {
+        exec: vi.fn((cmd, opts, cb) => {
+          const proc = { unref: vi.fn() }
+          if (cb) cb(null, '', '')
+          return proc
+        }),
+      },
+    }
+
+    Module._load = function (request, parent, isMain) {
+      if (Object.prototype.hasOwnProperty.call(mocks, request)) {
+        return mocks[request]
+      }
+      return origModuleLoad.call(this, request, parent, isMain)
+    }
 
     // 设置 mock 默认行为
     mockExistsSync.mockReturnValue(false)          // 默认：配置文件不存在
@@ -117,6 +155,8 @@ describe('service-daemon 单元测试', () => {
     mockNotifyIncomingConnection.mockReturnValue(undefined)
 
     // require 被测模块（模块顶层会执行 start()，进入待机模式）
+    const daemonPath = require.resolve('../service-daemon')
+    delete require.cache[daemonPath]
     const mod = require('../service-daemon')
     start = mod.start
     stop = mod.stop
@@ -125,6 +165,11 @@ describe('service-daemon 单元测试', () => {
   })
 
   afterAll(() => {
+    if (origModuleLoad) {
+      const Module = require('module')
+      Module._load = origModuleLoad
+      origModuleLoad = null
+    }
     vi.useRealTimers()
   })
 

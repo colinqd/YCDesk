@@ -1,7 +1,7 @@
 import s from './state.js'
 import { InputDispatcher, createGestureHandler, convertToInputCommand } from './input.js'
 import { MatrixTransformer } from '../shared/components/matrix-transformer.js'
-import { registerPlugin } from '@capacitor/core'
+import { Capacitor, registerPlugin } from '@capacitor/core'
 
 const FloatingMouse = registerPlugin('FloatingMouse')
 
@@ -114,6 +114,7 @@ function handleOrientationChange() {
 }
 
 async function showFloatingMouse() {
+  if (!Capacitor.isNativePlatform()) return
   try {
     const permResult = await FloatingMouse.hasPermission()
     if (typeof window.log === 'function') window.log('悬浮窗权限状态: ' + (permResult.granted ? '已授权' : '未授权'))
@@ -137,6 +138,7 @@ async function showFloatingMouse() {
 }
 
 async function hideFloatingMouse() {
+  if (!Capacitor.isNativePlatform()) return
   try {
     await FloatingMouse.hide()
     if (typeof window.log === 'function') window.log('悬浮鼠标已隐藏')
@@ -397,6 +399,9 @@ function setupControlDrag() {
   const dragHandle = document.getElementById('controlDragHandle')
   if (!controlOverlay || !dragHandle) return
 
+  if (dragHandle._dragBound) return
+  dragHandle._dragBound = true
+
   dragHandle.addEventListener('touchstart', (e) => {
     isDraggingControl = true
     const touch = e.touches[0]
@@ -550,7 +555,21 @@ window.handleLockScreenFrame = handleLockScreenFrame
 window.minimizeControlBar = minimizeControlBar
 window.restoreControlBar = restoreControlBar
 
+let _boundRemoteScreen = null
+let _boundRemoteListeners = null
+
+function cleanupRemoteScreenInteraction() {
+    if (_boundRemoteScreen && _boundRemoteListeners) {
+        for (const [evt, fn, opts] of _boundRemoteListeners) {
+            _boundRemoteScreen.removeEventListener(evt, fn, opts)
+        }
+    }
+    _boundRemoteScreen = null
+    _boundRemoteListeners = null
+}
+
 function setupRemoteScreenInteraction() {
+    cleanupRemoteScreenInteraction()
     const log = typeof window.log === 'function' ? window.log : console.log
     log('初始化远程屏幕交互...')
     
@@ -569,6 +588,7 @@ function setupRemoteScreenInteraction() {
     
     requestAnimationFrame(() => {
         requestAnimationFrame(() => {
+            cleanupRemoteScreenInteraction();
             const screenRect = remoteScreen.getBoundingClientRect();
             log('屏幕尺寸: ' + screenRect.width + 'x' + screenRect.height);
             
@@ -619,109 +639,93 @@ function setupRemoteScreenInteraction() {
             window.isTouchOnUI = isTouchOnUI;
             
             let isMiddleButtonDown = false;
-            
-            remoteScreen.addEventListener('mousedown', (e) => {
-                if (isTouchOnUI(e.clientX, e.clientY)) {
-                    return;
-                }
+            let lastMouseMoveTs = 0;
+
+            const onMouseDown = (e) => {
+                if (isTouchOnUI(e.clientX, e.clientY)) return;
                 e.preventDefault();
-                
                 if (e.button === 1) {
                     isMiddleButtonDown = true;
                 } else {
                     s.inputDispatcher.dispatchTouchInput(e.clientX, e.clientY, 'mousedown', e.button);
                 }
-            });
-            
-            remoteScreen.addEventListener('mouseup', (e) => {
-                if (isTouchOnUI(e.clientX, e.clientY)) {
-                    return;
-                }
+            };
+            const onMouseUp = (e) => {
+                if (isTouchOnUI(e.clientX, e.clientY)) return;
                 e.preventDefault();
-                
                 if (e.button === 1) {
                     isMiddleButtonDown = false;
                 } else {
                     s.inputDispatcher.dispatchTouchInput(e.clientX, e.clientY, 'mouseup', e.button);
                 }
-            });
-            
-            remoteScreen.addEventListener('mousemove', (e) => {
-                if (isTouchOnUI(e.clientX, e.clientY)) {
-                    return;
-                }
+            };
+            const onMouseMove = (e) => {
+                if (isTouchOnUI(e.clientX, e.clientY)) return;
                 e.preventDefault();
+                const now = performance.now();
+                if (now - lastMouseMoveTs < 16) return;
+                lastMouseMoveTs = now;
                 s.inputDispatcher.dispatchTouchInput(e.clientX, e.clientY, 'mousemove', 0);
-            });
-            
-            remoteScreen.addEventListener('touchstart', (e) => {
-                if (isTouchOnUI(e.touches[0]?.clientX, e.touches[0]?.clientY)) {
-                    return;
-                }
+            };
+            const onTouchStart = (e) => {
+                if (isTouchOnUI(e.touches[0]?.clientX, e.touches[0]?.clientY)) return;
                 s.gestureHandler.handleTouchStart(e);
-            }, { passive: false });
-            
-            remoteScreen.addEventListener('touchmove', (e) => {
-                if (isTouchOnUI(e.touches[0]?.clientX, e.touches[0]?.clientY)) {
-                    return;
-                }
+            };
+            const onTouchMove = (e) => {
+                if (isTouchOnUI(e.touches[0]?.clientX, e.touches[0]?.clientY)) return;
                 s.gestureHandler.handleTouchMove(e);
-            }, { passive: false });
-            
-            remoteScreen.addEventListener('touchend', (e) => {
+            };
+            const onTouchEnd = (e) => {
                 s.gestureHandler.handleTouchEnd(e);
-            }, { passive: false });
-            
-            remoteScreen.addEventListener('touchcancel', (e) => {
+            };
+            const onTouchCancel = (e) => {
                 s.gestureHandler.handleTouchEnd(e);
-            }, { passive: false });
-            
-            remoteScreen.addEventListener('wheel', (e) => {
-                if (isTouchOnUI(e.clientX, e.clientY)) {
-                    return;
-                }
-                
+            };
+            const onWheel = (e) => {
+                if (isTouchOnUI(e.clientX, e.clientY)) return;
                 e.preventDefault();
-                
-                const deltaX = e.deltaX || 0;
                 const deltaY = e.deltaY || 0;
-                
                 if (e.ctrlKey || isMiddleButtonDown) {
                     const scaleDelta = deltaY > 0 ? 0.9 : 1.1;
                     const newScale = s.matrixTransformer.scale * scaleDelta;
                     s.matrixTransformer.updateScale(newScale, e.clientX, e.clientY);
-                    const videoContainer = document.getElementById('videoContainer');
-                    if (videoContainer) {
-                        s.matrixTransformer.applyTransform(videoContainer);
-                    }
+                    const vc = document.getElementById('videoContainer');
+                    if (vc) s.matrixTransformer.applyTransform(vc);
                     log('缩放: scale=' + newScale.toFixed(2) + ', center=(' + e.clientX + ', ' + e.clientY + ')');
                 } else {
-                    s.inputDispatcher.dispatchTouchInput(
-                        e.clientX,
-                        e.clientY,
-                        'wheel',
-                        0,
-                        deltaY
-                    );
+                    s.inputDispatcher.dispatchTouchInput(e.clientX, e.clientY, 'wheel', 0, deltaY);
                 }
-            }, { passive: false });
-            
-            remoteScreen.addEventListener('contextmenu', (e) => {
-                if (isTouchOnUI(e.clientX, e.clientY)) {
-                    return;
-                }
+            };
+            const onContextMenu = (e) => {
+                if (isTouchOnUI(e.clientX, e.clientY)) return;
                 e.preventDefault();
                 return false;
-            });
-            
-            remoteScreen.addEventListener('selectstart', (e) => {
-                if (isTouchOnUI(e.clientX, e.clientY)) {
-                    return;
-                }
+            };
+            const onSelectStart = (e) => {
+                if (isTouchOnUI(e.clientX, e.clientY)) return;
                 e.preventDefault();
                 return false;
-            });
-            
+            };
+
+            const bindings = [
+                ['mousedown', onMouseDown, false],
+                ['mouseup', onMouseUp, false],
+                ['mousemove', onMouseMove, false],
+                ['touchstart', onTouchStart, { passive: false }],
+                ['touchmove', onTouchMove, { passive: false }],
+                ['touchend', onTouchEnd, { passive: false }],
+                ['touchcancel', onTouchCancel, { passive: false }],
+                ['wheel', onWheel, { passive: false }],
+                ['contextmenu', onContextMenu, false],
+                ['selectstart', onSelectStart, false]
+            ];
+
+            for (const [evt, fn, opts] of bindings) {
+                remoteScreen.addEventListener(evt, fn, opts);
+            }
+            _boundRemoteScreen = remoteScreen;
+            _boundRemoteListeners = bindings;
+
             setupControlDrag();
             loadControlPosition();
         });
@@ -740,6 +744,7 @@ export {
   handleRemoteLockStateChanged,
   handleLockScreenFrame,
   setupRemoteScreenInteraction,
+  cleanupRemoteScreenInteraction,
   setupControlDrag,
   loadControlPosition,
   saveControlPosition

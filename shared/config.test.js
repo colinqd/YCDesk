@@ -24,16 +24,16 @@ describe('CONFIG 基本结构', () => {
     expect(CONFIG.defaultPort).toBe(8080)
   })
 
-  it('heartbeatInterval 为 5000ms', () => {
-    expect(CONFIG.heartbeatInterval).toBe(5000)
+  it('heartbeatInterval 为 3000ms', () => {
+    expect(CONFIG.heartbeatInterval).toBe(3000)
   })
 
   it('maxReconnectAttempts 为 10', () => {
     expect(CONFIG.maxReconnectAttempts).toBe(10)
   })
 
-  it('baseReconnectDelay 为 1000ms', () => {
-    expect(CONFIG.baseReconnectDelay).toBe(1000)
+  it('baseReconnectDelay 为 500ms', () => {
+    expect(CONFIG.baseReconnectDelay).toBe(500)
   })
 
   it('maxHistoryItems 为 10', () => {

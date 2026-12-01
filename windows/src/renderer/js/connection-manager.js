@@ -143,13 +143,15 @@ class ConnectionManager {
 
     this.logFn(`将在 ${Math.round(delay / 1000)} 秒后尝试重连... (${this.reconnectAttempts}/${this.maxReconnectAttempts})`)
 
-    this.cancelReconnect()
+    this.clearReconnectTimer()
 
     this.reconnectTimeout = setTimeout(async () => {
+      this.reconnectTimeout = null
       try {
         this.setStatus(CONNECTION_STATUS.CONNECTING)
         await reconnectFn()
-        // 重连成功，重置时间窗口
+        // 重连成功，重置计数和时间窗口
+        this.reconnectAttempts = 0
         this.reconnectStartTime = null
       } catch (error) {
         this.logFn('重连失败：' + error.message)
@@ -160,11 +162,15 @@ class ConnectionManager {
     return true
   }
 
-  cancelReconnect() {
+  clearReconnectTimer() {
     if (this.reconnectTimeout) {
       clearTimeout(this.reconnectTimeout)
       this.reconnectTimeout = null
     }
+  }
+
+  cancelReconnect() {
+    this.clearReconnectTimer()
     this.reconnectAttempts = 0
     this.reconnectStartTime = null
   }
@@ -184,4 +190,8 @@ class ConnectionManager {
   isConnecting() {
     return this.status === CONNECTION_STATUS.CONNECTING
   }
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { ConnectionManager, CONNECTION_STATUS }
 }

@@ -115,7 +115,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   resetInputModifiers: () => ipcRenderer.invoke('reset-input-modifiers'),
   
   setConnectionPassword: (password) => ipcRenderer.invoke('set-connection-password', password),
-  getConnectionPassword: () => ipcRenderer.invoke('get-connection-password'),
   hasConnectionPassword: () => ipcRenderer.invoke('has-connection-password'),
   clearConnectionPassword: () => ipcRenderer.invoke('clear-connection-password'),
   verifyConnectionPassword: (password) => ipcRenderer.invoke('verify-connection-password', password),

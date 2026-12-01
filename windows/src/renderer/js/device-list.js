@@ -7,6 +7,17 @@
 
 // ==================== 历史连接记录 ====================
 
+function _renderEmptyState(container, lines) {
+  container.textContent = ''
+  const emptyDiv = document.createElement('div')
+  emptyDiv.className = 'history-empty'
+  lines.forEach((line, idx) => {
+    if (idx > 0) emptyDiv.appendChild(document.createElement('br'))
+    emptyDiv.appendChild(document.createTextNode(line))
+  })
+  container.appendChild(emptyDiv)
+}
+
 function renderHistory(type) {
   const history = historyManager.loadHistory(type)
   const listId = type === 'direct' ? 'directHistoryList' : 'signalingHistoryList'
@@ -15,33 +26,58 @@ function renderHistory(type) {
   if (!listEl) return
 
   if (history.length === 0) {
-    listEl.innerHTML = '<div class="history-empty">暂无历史连接记录</div>'
+    _renderEmptyState(listEl, ['暂无历史连接记录'])
     return
   }
 
-  listEl.innerHTML = history.map((item, index) => {
+  listEl.textContent = ''
+  const fragment = document.createDocumentFragment()
+
+  history.forEach((item, index) => {
     const time = new Date(item.timestamp).toLocaleString('zh-CN')
-    let targetText = ''
+    const targetText = type === 'direct'
+      ? `${item.ip}:${item.port}`
+      : `设备: ${item.deviceId}`
 
-    if (type === 'direct') {
-      targetText = `${item.ip}:${item.port}`
-    } else {
-      targetText = `设备: ${item.deviceId}`
-    }
+    const row = document.createElement('div')
+    row.className = 'history-item'
 
-    return `
-      <div class="history-item">
-        <div class="history-info">
-          <div class="history-target">${targetText}</div>
-          <div class="history-time">${time}</div>
-        </div>
-        <div class="history-actions">
-          <button class="history-btn history-btn-connect" onclick="reconnectFromHistory('${type}', ${index})">重连</button>
-          <button class="history-btn history-btn-delete" onclick="deleteFromHistory('${type}', ${index})">删除</button>
-        </div>
-      </div>
-    `
-  }).join('')
+    const infoDiv = document.createElement('div')
+    infoDiv.className = 'history-info'
+
+    const targetDiv = document.createElement('div')
+    targetDiv.className = 'history-target'
+    targetDiv.textContent = targetText
+
+    const timeDiv = document.createElement('div')
+    timeDiv.className = 'history-time'
+    timeDiv.textContent = time
+
+    infoDiv.appendChild(targetDiv)
+    infoDiv.appendChild(timeDiv)
+
+    const actionsDiv = document.createElement('div')
+    actionsDiv.className = 'history-actions'
+
+    const connectBtn = document.createElement('button')
+    connectBtn.className = 'history-btn history-btn-connect'
+    connectBtn.textContent = '重连'
+    connectBtn.addEventListener('click', () => reconnectFromHistory(type, index))
+
+    const deleteBtn = document.createElement('button')
+    deleteBtn.className = 'history-btn history-btn-delete'
+    deleteBtn.textContent = '删除'
+    deleteBtn.addEventListener('click', () => deleteFromHistory(type, index))
+
+    actionsDiv.appendChild(connectBtn)
+    actionsDiv.appendChild(deleteBtn)
+
+    row.appendChild(infoDiv)
+    row.appendChild(actionsDiv)
+    fragment.appendChild(row)
+  })
+
+  listEl.appendChild(fragment)
 }
 
 function reconnectFromHistory(type, index) {
@@ -89,28 +125,57 @@ function renderDeviceList(devices) {
   if (!container) return
 
   if (!devices || devices.length === 0) {
-    container.innerHTML = '<div class="history-empty">暂无已保存的设备<br>连接成功后会自动添加</div>'
+    _renderEmptyState(container, ['暂无已保存的设备', '连接成功后会自动添加'])
     return
   }
 
-  container.innerHTML = devices.map((device, index) => {
+  container.textContent = ''
+  const fragment = document.createDocumentFragment()
+
+  devices.forEach((device) => {
     const alias = device.alias || ''
     const displayName = alias ? `${alias} (${device.deviceId})` : device.deviceId
     const lastConnected = device.lastConnected ? new Date(device.lastConnected).toLocaleDateString('zh-CN') : '未连接'
 
-    return `
-      <div class="history-item">
-        <div class="history-info">
-          <div class="history-target">${displayName}</div>
-          <div class="history-time">最后连接: ${lastConnected}</div>
-        </div>
-        <div class="history-actions">
-          <button class="history-btn history-btn-connect" onclick="connectFromDeviceList('${device.deviceId}')">连接</button>
-          <button class="history-btn history-btn-delete" onclick="removeDeviceFromList('${device.deviceId}')">删除</button>
-        </div>
-      </div>
-    `
-  }).join('')
+    const row = document.createElement('div')
+    row.className = 'history-item'
+
+    const infoDiv = document.createElement('div')
+    infoDiv.className = 'history-info'
+
+    const targetDiv = document.createElement('div')
+    targetDiv.className = 'history-target'
+    targetDiv.textContent = displayName
+
+    const timeDiv = document.createElement('div')
+    timeDiv.className = 'history-time'
+    timeDiv.textContent = `最后连接: ${lastConnected}`
+
+    infoDiv.appendChild(targetDiv)
+    infoDiv.appendChild(timeDiv)
+
+    const actionsDiv = document.createElement('div')
+    actionsDiv.className = 'history-actions'
+
+    const connectBtn = document.createElement('button')
+    connectBtn.className = 'history-btn history-btn-connect'
+    connectBtn.textContent = '连接'
+    connectBtn.addEventListener('click', () => connectFromDeviceList(device.deviceId))
+
+    const deleteBtn = document.createElement('button')
+    deleteBtn.className = 'history-btn history-btn-delete'
+    deleteBtn.textContent = '删除'
+    deleteBtn.addEventListener('click', () => removeDeviceFromList(device.deviceId))
+
+    actionsDiv.appendChild(connectBtn)
+    actionsDiv.appendChild(deleteBtn)
+
+    row.appendChild(infoDiv)
+    row.appendChild(actionsDiv)
+    fragment.appendChild(row)
+  })
+
+  container.appendChild(fragment)
 }
 
 function manageDeviceList() {

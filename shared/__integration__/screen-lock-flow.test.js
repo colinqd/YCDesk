@@ -13,15 +13,15 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import {
+  createInputCommand,
+  parseInputCommand,
+  INPUT_TYPES,
+} from '../input-protocol.js'
 const { createConnectedChannelPair } = require('../__test-utils__/webrtc-mocks.js')
 const { createElectronAPIMock } = require('../__test-utils__/electron-api-mock.js')
 const { eventually, delay } = require('../__test-utils__/eventually.js')
 const { DataChannelManager } = require('../data-channel-manager.js')
-const {
-  createInputCommand,
-  parseInputCommand,
-  INPUT_TYPES,
-} = require('../input-protocol.js')
 
 describe('屏幕锁定/解锁流程', () => {
   let electronAPI

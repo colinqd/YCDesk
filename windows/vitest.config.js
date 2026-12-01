@@ -43,7 +43,13 @@ export default defineConfig({
         'dist/**'
       ]
     },
-    testTimeout: 10000
+    testTimeout: 10000,
+    pool: 'threads',
+    poolOptions: {
+      threads: {
+        singleThread: true
+      }
+    }
   },
   resolve: {
     alias: {

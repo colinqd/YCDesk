@@ -7,27 +7,35 @@ const CLSID = '{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}'
 const INSTALL_DIR = 'C:\\Program Files\\YCDesk'
 const TARGET_DLL = path.join(INSTALL_DIR, 'YCDeskCredentialProvider.dll')
 
+function escapePsSingleQuoted(value) {
+  return String(value).replace(/'/g, "''")
+}
+
 function getSourceDllPath() {
   const projectRoot = path.resolve(__dirname, '../../..')
-  const devPaths = [
-    path.join(projectRoot, 'windows', 'credential_provider', 'YCDeskCredentialProvider.dll'),
-    path.join(projectRoot, 'windows', 'bin', 'YCDeskCredentialProvider.dll')
-  ]
-  const packagedPath = path.join(process.resourcesPath, 'cred-provider', 'YCDeskCredentialProvider.dll')
+  const candidates = [
+    path.join(projectRoot, 'credential_provider', 'YCDeskCredentialProvider.dll'),
+    path.join(projectRoot, 'bin', 'YCDeskCredentialProvider.dll'),
+    process.resourcesPath ? path.join(process.resourcesPath, 'cred-provider', 'YCDeskCredentialProvider.dll') : null
+  ].filter(Boolean)
 
-  for (const p of [...devPaths, packagedPath]) {
+  for (const p of candidates) {
     if (fs.existsSync(p)) return p
   }
   return null
 }
 
 function buildInstallPsScript(sourceDllPath) {
+  const safeSourceDll = escapePsSingleQuoted(sourceDllPath)
+  const safeTargetDll = escapePsSingleQuoted(TARGET_DLL)
+  const safeInstallDir = escapePsSingleQuoted(INSTALL_DIR)
+  const safeClsid = escapePsSingleQuoted(CLSID)
   return `
 $ErrorActionPreference = 'Stop'
-$CLSID = '${CLSID}'
-$installDir = '${INSTALL_DIR}'
-$targetDll = '${TARGET_DLL}'
-$sourceDll = '${sourceDllPath}'
+$CLSID = '${safeClsid}'
+$installDir = '${safeInstallDir}'
+$targetDll = '${safeTargetDll}'
+$sourceDll = '${safeSourceDll}'
 
 Write-Host 'INSTALL:BEGIN'
 
@@ -97,13 +105,15 @@ function runAsAdmin(psScriptContent, logFn) {
     const tmpDir = os.tmpdir()
     const scriptFile = path.join(tmpDir, `ycdesk_cred_${Date.now()}.ps1`)
 
-    fs.writeFileSync(scriptFile, psScriptContent, 'utf8')
+    fs.writeFileSync(scriptFile, psScriptContent, { encoding: 'utf8', mode: 0o600 })
     logFn('info', `临时脚本: ${scriptFile}`)
 
+    const safePsPath = escapePsSingleQuoted(psPath)
+    const safeScriptFile = escapePsSingleQuoted(scriptFile)
     const proc = spawn(psPath, [
       '-NoProfile', '-NonInteractive',
       '-Command',
-      `Start-Process -FilePath '${psPath}' -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File','${scriptFile}' -Verb RunAs -Wait`
+      `Start-Process -FilePath '${safePsPath}' -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File','${safeScriptFile}' -Verb RunAs -Wait`
     ], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true

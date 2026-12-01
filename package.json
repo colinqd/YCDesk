@@ -11,6 +11,9 @@
     "server-gui"
   ],
   "scripts": {
+    "dev": "vite build android && node server/server.js --no-https --port 3000",
+    "build": "vite build android",
+    "start": "node server/server.js --no-https --port 3000",
     "test": "npm run test --workspaces --if-present",
     "lint": "eslint . --ext .js",
     "version:sync": "node scripts/sync-version.js",
@@ -20,6 +23,7 @@
     "electron": "^28.3.3",
     "electron-builder": "^24.13.3",
     "eslint": "^8.57.0",
-    "vite": "^5.4.21"
+    "vite": "^5.4.21",
+    "ws": "^8.23.1"
   }
 }

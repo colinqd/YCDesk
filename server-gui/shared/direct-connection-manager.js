@@ -10,6 +10,7 @@ class DirectConnectionManager extends BaseConnectionManager {
         this.answerResolve = null
         this.renegotiateResolve = null
         this.iceServers = []
+        this._iceRestartInProgress = false
         this._ipcListeners = []
         this._pendingTimers = []
     }
@@ -167,7 +168,10 @@ class DirectConnectionManager extends BaseConnectionManager {
             
             this.stateMachine.transition(ConnectionState.CONNECTED)
             this.log('连接建立完成')
-            
+
+            // 连接建立后设置断连恢复监控
+            this._setupConnectionRecovery()
+
             return { success: true }
             
         } catch (error) {
@@ -182,7 +186,13 @@ class DirectConnectionManager extends BaseConnectionManager {
 
         await this.createDataChannel()
 
-        this.log('创建初始 offer（不含视频）...')
+        // 添加 recvonly 视频收发器，以便接收被控端的视频轨道
+        this.log('添加视频收发器（recvonly）...')
+        this.peerConnection.addTransceiver('video', {
+            direction: 'recvonly'
+        })
+
+        this.log('创建 offer（含视频收发器）...')
         const offer = await this.peerConnection.createOffer()
         await this.peerConnection.setLocalDescription(offer)
 
@@ -194,10 +204,10 @@ class DirectConnectionManager extends BaseConnectionManager {
             }
         })
 
-        this.log('等待被控端发送初始 answer...')
+        this.log('等待被控端发送 answer（含视频）...')
         await this.waitForAnswer()
 
-        this.log('收到初始 answer，数据通道应该已打开')
+        this.log('收到 answer，数据通道应该已打开')
 
         await this.waitForDataChannelOpen()
 
@@ -206,12 +216,8 @@ class DirectConnectionManager extends BaseConnectionManager {
         const displaySize = await this.negotiateResolution()
         this.adjustVideoContainer(displaySize)
 
-        this.log('分辨率协商完成，等待 renegotiation offer（含视频）...')
+        this.log('分辨率协商完成，等待视频轨道...')
         this.stateMachine.transition(ConnectionState.WAITING_VIDEO)
-
-        await this.waitForRenegotiationOffer()
-
-        this.log('收到 renegotiation offer，处理中...')
 
         // 等待首帧，但如果超时或没有视频轨道，不阻塞连接
         try {
@@ -220,7 +226,6 @@ class DirectConnectionManager extends BaseConnectionManager {
             this.log('首帧显示成功')
         } catch (error) {
             this.log('首帧等待未完成（可能无视频轨道或屏幕捕获失败）: ' + error.message)
-            // 即使没有视频，数据通道和其他功能仍然可用
             this.stateMachine.transition(ConnectionState.DISPLAYING_FIRST_FRAME)
         }
 
@@ -330,10 +335,45 @@ class DirectConnectionManager extends BaseConnectionManager {
                 })
                 
                 stream.getTracks().forEach(track => {
-                    this.peerConnection.addTrack(track, stream)
+                    const sender = this.peerConnection.addTrack(track, stream)
+                    // 配置编码参数以优化性能
+                    if (sender && sender.getParameters) {
+                        try {
+                            const params = sender.getParameters()
+                            if (params && params.encodings && params.encodings.length > 0) {
+                                params.encodings[0].maxBitrate = 2500000
+                                params.encodings[0].maxFramerate = 30
+                                params.encodings[0].scaleResolutionDownBy = 1
+                                params.encodings[0].networkPriority = 'high'
+                                params.degradationPreference = 'maintain-framerate'
+                                sender.setParameters(params).catch(() => {})
+                            }
+                        } catch (e) {}
+                    }
                 })
+
+                // 设置编码器偏好：优先 H.264 硬件编码
+                try {
+                    const transceivers = this.peerConnection.getTransceivers()
+                    for (const transceiver of transceivers) {
+                        if (transceiver.sender && transceiver.sender.track
+                            && transceiver.sender.track.kind === 'video') {
+                            const codecs = RTCRtpSender.getCapabilities
+                                ? RTCRtpSender.getCapabilities('video')
+                                : null
+                            if (codecs && codecs.codecs) {
+                                const preferred = ['H264', 'H.264', 'VP8', 'VP9']
+                                const sorted = codecs.codecs.filter(c =>
+                                    preferred.some(p => c.mimeType.indexOf(p) !== -1))
+                                if (sorted.length > 0) {
+                                    transceiver.setCodecPreferences(sorted)
+                                }
+                            }
+                        }
+                    }
+                } catch (e) {}
                 
-                this.log('屏幕捕获成功')
+                this.log('屏幕捕获成功 (H.264 优先, 2.5Mbps)')
             }
         } catch (error) {
             this.error('屏幕捕获失败:', error)
@@ -392,6 +432,95 @@ class DirectConnectionManager extends BaseConnectionManager {
             .catch(error => {
                 this.error('设置远程描述失败:', error)
             })
+    }
+
+    _setupConnectionRecovery() {
+        if (!this.peerConnection) return
+
+        this.peerConnection.oniceconnectionstatechange = () => {
+            const state = this.peerConnection.iceConnectionState
+            this.log('ICE连接状态: ' + state)
+            this.emit('ice-state-change', state)
+
+            if (state === 'failed' && !this._iceRestartInProgress) {
+                this.log('ICE连接失败，尝试 ICE restart...')
+                this._attemptIceRestart()
+            }
+        }
+
+        this.peerConnection.onconnectionstatechange = () => {
+            const state = this.peerConnection.connectionState
+            this.log('连接状态: ' + state)
+            this.emit('connection-state-change', state)
+
+            if (state === 'failed' && !this._iceRestartInProgress) {
+                this.log('WebRTC连接失败，尝试 ICE restart...')
+                this._attemptIceRestart()
+            } else if (state === 'disconnected') {
+                this.log('WebRTC连接断开，等待自动恢复...')
+            }
+        }
+    }
+
+    async _attemptIceRestart() {
+        if (this._iceRestartInProgress) return
+        this._iceRestartInProgress = true
+
+        try {
+            this.log('开始 ICE restart...')
+
+            // 仅主控端发起 ICE restart（避免双方同时发起）
+            if (!this.isController) {
+                this.log('被控端不主动发起 ICE restart，等待主控端')
+                this._iceRestartInProgress = false
+                return
+            }
+
+            const offer = await this.peerConnection.createOffer({ iceRestart: true })
+            await this.peerConnection.setLocalDescription(offer)
+
+            await this.sendSignalingMessage({
+                type: 'offer',
+                offer: {
+                    type: offer.type,
+                    sdp: offer.sdp
+                }
+            })
+
+            this.log('ICE restart offer 已发送')
+
+            // 等待 ICE restart 完成（最多10秒）
+            await new Promise((resolve) => {
+                const timeout = this._trackTimer(setTimeout(() => {
+                    this.log('ICE restart 超时')
+                    resolve()
+                }, 10000))
+
+                const checkState = () => {
+                    if (this.peerConnection &&
+                        (this.peerConnection.iceConnectionState === 'connected' ||
+                         this.peerConnection.iceConnectionState === 'completed')) {
+                        clearTimeout(timeout)
+                        this.log('ICE restart 成功')
+                        resolve()
+                    }
+                }
+
+                this.peerConnection.oniceconnectionstatechange = () => {
+                    checkState()
+                    // 恢复正常的连接状态监控
+                    if (this.peerConnection.iceConnectionState === 'connected' ||
+                        this.peerConnection.iceConnectionState === 'completed' ||
+                        this.peerConnection.iceConnectionState === 'failed') {
+                        this._setupConnectionRecovery()
+                    }
+                }
+            })
+        } catch (error) {
+            this.error('ICE restart 失败:', error)
+        } finally {
+            this._iceRestartInProgress = false
+        }
     }
 
     _removeIpcListeners() {

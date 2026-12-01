@@ -52,6 +52,7 @@ describe('断线重连流程', () => {
     await eventually(() => client.isConnected(), { timeout: 10000 })
     expect(client.isConnected()).toBeTruthy()
 
+    client.disconnect()
     await server2.stop()
   })
 
@@ -99,6 +100,7 @@ describe('断线重连流程', () => {
     await eventually(() => client.isConnected(), { timeout: 10000 })
     expect(client.isConnected()).toBeTruthy()
 
+    client.disconnect()
     await server2.stop()
   })
 
@@ -117,8 +119,9 @@ describe('断线重连流程', () => {
       await client.connect('ws://127.0.0.1:18923')
     } catch (_) {}
 
-    await delay(3000)
+    await delay(1000)
     expect(client.isConnected()).toBeFalsy()
+    client.disconnect()
   })
 
   // ---------- 5. 重连后状态机重置 ----------

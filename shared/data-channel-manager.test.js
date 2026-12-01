@@ -404,10 +404,9 @@ describe('集成场景', () => {
     expect(manager.pendingMessages.size).toBe(1)
 
     // 等待重发（maxRetries=1 意味着重试 1 次后放弃）
-    await new Promise(resolve => setTimeout(resolve, 50))
-
-    // 因为从未发送 ack，重试超限后消息被移除
-    expect(manager.pendingMessages.size).toBe(0)
+    await vi.waitFor(() => {
+      expect(manager.pendingMessages.size).toBe(0)
+    }, { timeout: 1000, interval: 10 })
   })
 
   it('多消息队列 + 通道恢复后自动发送', () => {

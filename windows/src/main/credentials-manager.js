@@ -1,7 +1,7 @@
 const { safeStorage, app } = require('electron')
 const fs = require('fs')
 const path = require('path')
-const { execSync } = require('child_process')
+const { execFileSync } = require('child_process')
 const os = require('os')
 const unlockIpcServer = require('./unlock-ipc-server')
 const { createLogger } = require('./logger')
@@ -49,13 +49,12 @@ class CredentialsManager {
 
   checkCredentialProvider() {
     try {
-      // 检查注册表项是否存在
-      const { execSync } = require('child_process')
-      const result = execSync(
-        'reg query "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}" 2>nul || echo not found',
-        { encoding: 'utf8', shell: true }
+      const result = execFileSync(
+        'reg',
+        ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}'],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
       )
-      return !result.includes('not found')
+      return typeof result === 'string' && result.length > 0
     } catch (e) {
       return false
     }
@@ -124,9 +123,9 @@ class CredentialsManager {
       try {
         this.ensureConfigDir()
         fs.writeFileSync(
-          this.getCredentialsFile(), 
-          JSON.stringify(credentials, null, 2), 
-          'utf-8'
+          this.getCredentialsFile(),
+          JSON.stringify(credentials, null, 2),
+          { encoding: 'utf-8', mode: 0o600 }
         )
         logger.info('[CredentialsManager] 文件写入成功')
       } catch (writeError) {
@@ -162,7 +161,11 @@ class CredentialsManager {
       let password
       const wasEncrypted = credentials.encrypted === true
 
-      if (wasEncrypted && safeStorage.isEncryptionAvailable()) {
+      if (wasEncrypted) {
+        if (!safeStorage.isEncryptionAvailable()) {
+          logger.error('[CredentialsManager] 凭据已加密但系统加密当前不可用')
+          return { success: false, password: null, error: '系统加密不可用' }
+        }
         try {
           const encryptedBuffer = Buffer.from(credentials.encryptedPassword, 'base64')
           password = safeStorage.decryptString(encryptedBuffer)
@@ -201,6 +204,12 @@ class CredentialsManager {
     try {
       const credentialsFile = this.getCredentialsFile()
       if (fs.existsSync(credentialsFile)) {
+        try {
+          const size = fs.statSync(credentialsFile).size
+          if (size > 0) {
+            fs.writeFileSync(credentialsFile, Buffer.alloc(size, 0))
+          }
+        } catch (e) {}
         fs.unlinkSync(credentialsFile)
       }
       return { success: true, message: '密码已清除' }

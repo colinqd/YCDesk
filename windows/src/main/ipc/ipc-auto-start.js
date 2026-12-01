@@ -2,7 +2,7 @@ const { ipcMain, app } = require('electron')
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
-const { execSync } = require('child_process')
+const { execFileSync } = require('child_process')
 
 // 配置文件路径
 const CONFIG_DIR = path.join(os.homedir(), '.ycdesk')
@@ -152,14 +152,23 @@ function getRealExePath() {
 
 // 写入注册表 Run 键
 function setRegistryAutoStart(exePath) {
-  const cmd = `reg add "${REGISTRY_RUN_KEY}" /v "${REGISTRY_VALUE_NAME}" /t REG_SZ /d "\\"${exePath}\\" --auto-start" /f`
-  execSync(cmd, { encoding: 'utf8', timeout: 10000 })
+  execFileSync('reg', [
+    'add', REGISTRY_RUN_KEY,
+    '/v', REGISTRY_VALUE_NAME,
+    '/t', 'REG_SZ',
+    '/d', `"${exePath}" --auto-start`,
+    '/f'
+  ], { encoding: 'utf8', timeout: 10000 })
 }
 
 // 从注册表 Run 键移除
 function removeRegistryAutoStart() {
   try {
-    execSync(`reg delete "${REGISTRY_RUN_KEY}" /v "${REGISTRY_VALUE_NAME}" /f`, { encoding: 'utf8', timeout: 10000 })
+    execFileSync('reg', [
+      'delete', REGISTRY_RUN_KEY,
+      '/v', REGISTRY_VALUE_NAME,
+      '/f'
+    ], { encoding: 'utf8', timeout: 10000 })
   } catch (e) {
     // 键不存在时忽略
   }
@@ -168,7 +177,10 @@ function removeRegistryAutoStart() {
 // 检查注册表 Run 键是否存在
 function checkRegistryAutoStart() {
   try {
-    const output = execSync(`reg query "${REGISTRY_RUN_KEY}" /v "${REGISTRY_VALUE_NAME}"`, { encoding: 'utf8', timeout: 5000 })
+    const output = execFileSync('reg', [
+      'query', REGISTRY_RUN_KEY,
+      '/v', REGISTRY_VALUE_NAME
+    ], { encoding: 'utf8', timeout: 5000 })
     return output.includes(REGISTRY_VALUE_NAME)
   } catch (e) {
     return false

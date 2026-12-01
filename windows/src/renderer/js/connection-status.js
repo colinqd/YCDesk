@@ -111,34 +111,120 @@ async function deleteSignalingServerSettings(index) {
   showMessage('信令服务器已删除')
 }
 
-function renderSettingsServerList() {
-  const listEl = document.getElementById('settingsServerList')
+function _renderServerEmpty(listEl, lines) {
+  listEl.textContent = ''
+  const emptyDiv = document.createElement('div')
+  emptyDiv.className = 'history-empty'
+  lines.forEach((line, idx) => {
+    if (idx > 0) emptyDiv.appendChild(document.createElement('br'))
+    emptyDiv.appendChild(document.createTextNode(line))
+  })
+  listEl.appendChild(emptyDiv)
+}
+
+function _renderQuickServerList(elementId, onSelect) {
+  const listEl = document.getElementById(elementId)
   if (!listEl) return
 
   if (!historyManager) {
-    listEl.innerHTML = '<div class="history-empty">请等待加载完成...</div>'
+    _renderServerEmpty(listEl, ['请等待加载完成...'])
     return
   }
 
   const servers = historyManager.getServers()
   if (servers.length === 0) {
-    listEl.innerHTML = '<div class="history-empty">暂无已保存的信令服务器</div>'
+    _renderServerEmpty(listEl, ['暂无已保存的信令服务器', '请在设置页面添加'])
     return
   }
 
-  listEl.innerHTML = servers.map((server, index) => {
+  listEl.textContent = ''
+  const fragment = document.createDocumentFragment()
+
+  servers.forEach((server, index) => {
+    const row = document.createElement('div')
+    row.className = 'history-item'
+    row.title = '点击选择此服务器'
+    row.addEventListener('click', () => onSelect(index))
+
+    const infoDiv = document.createElement('div')
+    infoDiv.className = 'history-info'
+
+    const targetDiv = document.createElement('div')
+    targetDiv.className = 'history-target'
+    targetDiv.textContent = server.name || ''
+
+    const metaDiv = document.createElement('div')
+    metaDiv.className = 'history-meta'
+    metaDiv.textContent = server.url || ''
+
+    infoDiv.appendChild(targetDiv)
+    infoDiv.appendChild(metaDiv)
+    row.appendChild(infoDiv)
+    fragment.appendChild(row)
+  })
+
+  listEl.appendChild(fragment)
+}
+
+function renderSettingsServerList() {
+  const listEl = document.getElementById('settingsServerList')
+  if (!listEl) return
+
+  if (!historyManager) {
+    _renderServerEmpty(listEl, ['请等待加载完成...'])
+    return
+  }
+
+  const servers = historyManager.getServers()
+  if (servers.length === 0) {
+    _renderServerEmpty(listEl, ['暂无已保存的信令服务器'])
+    return
+  }
+
+  listEl.textContent = ''
+  const fragment = document.createDocumentFragment()
+
+  servers.forEach((server, index) => {
     const time = new Date(server.timestamp).toLocaleDateString()
-    return `<div class="history-item">
-      <div class="history-info">
-        <div class="history-target">${server.name}</div>
-        <div class="history-meta">${server.url} · ${time}</div>
-      </div>
-      <div class="history-actions">
-        <button class="history-btn history-btn-connect" onclick="editSignalingServerSettings(${index})">编辑</button>
-        <button class="history-btn history-btn-delete" onclick="deleteSignalingServerSettings(${index})">删除</button>
-      </div>
-    </div>`
-  }).join('')
+    const row = document.createElement('div')
+    row.className = 'history-item'
+
+    const infoDiv = document.createElement('div')
+    infoDiv.className = 'history-info'
+
+    const targetDiv = document.createElement('div')
+    targetDiv.className = 'history-target'
+    targetDiv.textContent = server.name || ''
+
+    const metaDiv = document.createElement('div')
+    metaDiv.className = 'history-meta'
+    metaDiv.textContent = `${server.url || ''} · ${time}`
+
+    infoDiv.appendChild(targetDiv)
+    infoDiv.appendChild(metaDiv)
+
+    const actionsDiv = document.createElement('div')
+    actionsDiv.className = 'history-actions'
+
+    const editBtn = document.createElement('button')
+    editBtn.className = 'history-btn history-btn-connect'
+    editBtn.textContent = '编辑'
+    editBtn.addEventListener('click', () => editSignalingServerSettings(index))
+
+    const deleteBtn = document.createElement('button')
+    deleteBtn.className = 'history-btn history-btn-delete'
+    deleteBtn.textContent = '删除'
+    deleteBtn.addEventListener('click', () => deleteSignalingServerSettings(index))
+
+    actionsDiv.appendChild(editBtn)
+    actionsDiv.appendChild(deleteBtn)
+
+    row.appendChild(infoDiv)
+    row.appendChild(actionsDiv)
+    fragment.appendChild(row)
+  })
+
+  listEl.appendChild(fragment)
 }
 
 // ==================== 信令服务器列表（主控端 — 快速选择） ====================
@@ -155,28 +241,7 @@ function selectServer(index) {
 }
 
 function renderServerList() {
-  const listEl = document.getElementById('signalingServerList')
-  if (!listEl) return
-
-  if (!historyManager) {
-    listEl.innerHTML = '<div class="history-empty">请等待加载完成...</div>'
-    return
-  }
-
-  const servers = historyManager.getServers()
-  if (servers.length === 0) {
-    listEl.innerHTML = '<div class="history-empty">暂无已保存的信令服务器<br>请在设置页面添加</div>'
-    return
-  }
-
-  listEl.innerHTML = servers.map((server, index) => {
-    return `<div class="history-item" onclick="selectServer(${index})" title="点击选择此服务器">
-      <div class="history-info">
-        <div class="history-target">${server.name}</div>
-        <div class="history-meta">${server.url}</div>
-      </div>
-    </div>`
-  }).join('')
+  _renderQuickServerList('signalingServerList', selectServer)
 }
 
 // ==================== 信令服务器列表（被控端 — 快速选择） ====================
@@ -193,28 +258,7 @@ function selectServerControlled(index) {
 }
 
 function renderServerListControlled() {
-  const listEl = document.getElementById('controlledSignalingServerList')
-  if (!listEl) return
-
-  if (!historyManager) {
-    listEl.innerHTML = '<div class="history-empty">请等待加载完成...</div>'
-    return
-  }
-
-  const servers = historyManager.getServers()
-  if (servers.length === 0) {
-    listEl.innerHTML = '<div class="history-empty">暂无已保存的信令服务器<br>请在设置页面添加</div>'
-    return
-  }
-
-  listEl.innerHTML = servers.map((server, index) => {
-    return `<div class="history-item" onclick="selectServerControlled(${index})" title="点击选择此服务器">
-      <div class="history-info">
-        <div class="history-target">${server.name}</div>
-        <div class="history-meta">${server.url}</div>
-      </div>
-    </div>`
-  }).join('')
+  _renderQuickServerList('controlledSignalingServerList', selectServerControlled)
 }
 
 // ==================== 角色与模式切换 ====================
@@ -285,6 +329,9 @@ function goBack() {
 
 // ==================== 初始化 ====================
 
+let _boundControlledApi = null
+let _boundControllerApi = null
+
 async function initControlled() {
   if (historyManager) await historyManager.initServers()
 
@@ -301,19 +348,23 @@ async function initControlled() {
 
   log('YCDesk 被控端初始化完成，设备ID: ' + myDeviceId)
 
-  window.electronAPI.on('direct-incoming-connection', (data) => {
-    log('收到来自 ' + data.remoteAddress + ':' + data.remotePort + ' 的连接')
-    directManager.startControlledConnection(data.clientId)
-  })
+  if (_boundControlledApi !== window.electronAPI) {
+    _boundControlledApi = window.electronAPI
 
-  window.electronAPI.on('direct-message', async (data) => {
-    await directManager.handleMessage(data.clientId, data.message)
-  })
+    window.electronAPI.on('direct-incoming-connection', (data) => {
+      log('收到来自 ' + data.remoteAddress + ':' + data.remotePort + ' 的连接')
+      directManager.startControlledConnection(data.clientId)
+    })
 
-  window.electronAPI.on('direct-connection-closed', (data) => {
-    log('连接已关闭')
-    uiManager.updateServerStatus('就绪', 'disconnected')
-  })
+    window.electronAPI.on('direct-message', async (data) => {
+      await directManager.handleMessage(data.clientId, data.message)
+    })
+
+    window.electronAPI.on('direct-connection-closed', (data) => {
+      log('连接已关闭')
+      uiManager.updateServerStatus('就绪', 'disconnected')
+    })
+  }
 
   renderServerListControlled()
   await getLocalIps()
@@ -340,77 +391,81 @@ async function initController() {
 
   log('YCDesk 主控端初始化完成，设备ID: ' + myDeviceId)
 
-  window.electronAPI.on('direct-message', async (data) => {
-    await directManager.handleMessage(data.clientId, data.message)
-  })
+  if (_boundControllerApi !== window.electronAPI) {
+    _boundControllerApi = window.electronAPI
 
-  window.electronAPI.on('direct-connection-closed', (data) => {
-    log('连接已关闭')
-  })
+    window.electronAPI.on('direct-message', async (data) => {
+      await directManager.handleMessage(data.clientId, data.message)
+    })
 
-  window.electronAPI.on('remote-window-ready', async () => {
-    log('收到远程窗口准备就绪信号')
+    window.electronAPI.on('direct-connection-closed', (data) => {
+      log('连接已关闭')
+    })
 
-    // 检查信令模式是否有待发送的启动信号
-    if (signalingManager && signalingManager.pendingStartSignal) {
-      log('发送信令模式启动信号到远程窗口: ' + JSON.stringify(signalingManager.pendingStartSignal))
-      try {
-        const result = await window.electronAPI.sendToRemoteWindow('signaling-mode-start', signalingManager.pendingStartSignal)
-        log('sendToRemoteWindow 返回: ' + JSON.stringify(result))
-      } catch (error) {
-        log('sendToRemoteWindow 错误: ' + error.message)
+    window.electronAPI.on('remote-window-ready', async () => {
+      log('收到远程窗口准备就绪信号')
+
+      // 检查信令模式是否有待发送的启动信号
+      if (signalingManager && signalingManager.pendingStartSignal) {
+        log('发送信令模式启动信号到远程窗口: ' + JSON.stringify(signalingManager.pendingStartSignal))
+        try {
+          const result = await window.electronAPI.sendToRemoteWindow('signaling-mode-start', signalingManager.pendingStartSignal)
+          log('sendToRemoteWindow 返回: ' + JSON.stringify(result))
+        } catch (error) {
+          log('sendToRemoteWindow 错误: ' + error.message)
+        }
+        signalingManager.pendingStartSignal = null
       }
-      signalingManager.pendingStartSignal = null
-    }
 
-    // 检查直连模式是否有待发送的启动信号
-    if (directManager && directManager.pendingStartSignal) {
-      log('发送直连模式启动信号到远程窗口: ' + JSON.stringify(directManager.pendingStartSignal))
-      try {
-        const result = await window.electronAPI.sendToRemoteWindow('direct-mode-start', directManager.pendingStartSignal)
-        log('sendToRemoteWindow 返回: ' + JSON.stringify(result))
-      } catch (error) {
-        log('sendToRemoteWindow 错误: ' + error.message)
+      // 检查直连模式是否有待发送的启动信号
+      if (directManager && directManager.pendingStartSignal) {
+        log('发送直连模式启动信号到远程窗口: ' + JSON.stringify(directManager.pendingStartSignal))
+        try {
+          const result = await window.electronAPI.sendToRemoteWindow('direct-mode-start', directManager.pendingStartSignal)
+          log('sendToRemoteWindow 返回: ' + JSON.stringify(result))
+        } catch (error) {
+          log('sendToRemoteWindow 错误: ' + error.message)
+        }
+        directManager.pendingStartSignal = null
       }
-      directManager.pendingStartSignal = null
-    }
-  })
+    })
 
-  window.electronAPI.on('webrtc-offer', async (data) => {
-    log('收到远程窗口的offer，转发给被控端')
-    try {
-      await directManager.sendMessage({
-        type: 'offer',
-        offer: data.offer
-      })
-    } catch (error) {
-      log('转发offer失败: ' + error.message)
-    }
-  })
+    window.electronAPI.on('webrtc-offer', async (data) => {
+      log('收到远程窗口的offer，转发给被控端')
+      try {
+        await directManager.sendMessage({
+          type: 'offer',
+          offer: data.offer
+        })
+      } catch (error) {
+        log('转发offer失败: ' + error.message)
+      }
+    })
 
-  window.electronAPI.on('webrtc-answer', async (data) => {
-    log('收到远程窗口的answer，转发给被控端')
-    try {
-      await directManager.sendMessage({
-        type: 'answer',
-        answer: data.answer
-      })
-    } catch (error) {
-      log('转发answer失败: ' + error.message)
-    }
-  })
+    window.electronAPI.on('webrtc-answer', async (data) => {
+      log('收到远程窗口的answer，转发给被控端')
+      try {
+        await directManager.sendMessage({
+          type: 'answer',
+          answer: data.answer
+        })
+      } catch (error) {
+        log('转发answer失败: ' + error.message)
+      }
+    })
 
-  window.electronAPI.on('webrtc-ice-candidate', async (data) => {
-    log('收到远程窗口的ICE候选，转发给被控端')
-    try {
-      await directManager.sendMessage({
-        type: 'ice-candidate',
-        candidate: data.candidate
-      })
-    } catch (error) {
-      log('转发ICE候选失败: ' + error.message)
-    }
-  })
+    window.electronAPI.on('webrtc-ice-candidate', async (data) => {
+      log('收到远程窗口的ICE候选，转发给被控端')
+      try {
+        await directManager.sendMessage({
+          type: 'ice-candidate',
+          candidate: data.candidate
+        })
+      } catch (error) {
+        log('转发ICE候选失败: ' + error.message)
+      }
+    })
+  }
 
   renderHistory('direct')
   renderHistory('signaling')

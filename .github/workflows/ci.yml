@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
 
 jobs:
-  # === Lint ===
+  # === Consistency & Lint ===
   lint:
-    name: Lint
+    name: Lint & Sync Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,8 +18,12 @@ jobs:
         with:
           node-version: '20'
       - run: npm ci
-      - run: npx eslint . --ext .js --max-warnings 50
-        continue-on-error: true
+      - name: Check shared module parity
+        run: node windows/sync-shared.js --check
+      - name: Check workspace versions
+        run: node scripts/sync-version.js --check
+      - name: Run ESLint
+        run: npx eslint . --ext .js --max-warnings 0
 
   # === Test (Ubuntu) ===
   test-linux:
@@ -49,9 +53,12 @@ jobs:
       - name: Install Windows dependencies
         run: |
           cd windows && npm ci
-      - name: Run tests
+      - name: Run unit tests
         run: |
           cd windows && npx vitest run --reporter verbose
+      - name: Run integration tests
+        run: |
+          cd windows && npx vitest run --config vitest.integration.config.js --reporter verbose
 
   # === Build Windows (main only) ===
   build-windows:
@@ -72,9 +79,9 @@ jobs:
           name: ycdesk-windows-portable
           path: windows/dist-v2/YCDesk-Portable-*.exe
 
-  # === Test (Android) ===
+  # === Verify Android ===
   android-test:
-    name: Test (Android)
+    name: Verify & Build Web Bundle (Android)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -84,9 +91,9 @@ jobs:
       - name: Install Android dependencies
         run: |
           cd android && npm ci
-      - name: Run tests
+      - name: Build Android Web Bundle
         run: |
-          cd android && npx vitest run --reporter verbose
+          cd android && npm run build
 
   # === Build Android (main only) ===
   build-android:

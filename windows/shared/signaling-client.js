@@ -124,12 +124,40 @@ class SignalingClient {
 
     try {
       if (this.socket) {
-        try { this.socket.close() } catch (e) { this.logFn && this.logFn('关闭 WebSocket 时出错: ' + (e.message || e), 'debug') }
+        try {
+          this.socket.onopen = null
+          this.socket.onclose = null
+          this.socket.onerror = null
+          this.socket.onmessage = null
+          this.socket.close()
+        } catch (e) { this.logFn && this.logFn('关闭 WebSocket 时出错: ' + (e.message || e), 'debug') }
       }
 
-      this.socket = new WebSocket(wsUrl)
+      const ws = new WebSocket(wsUrl)
+      this.socket = ws
+      let opened = false
+      let closedOrFailed = false
 
-      this.socket.onopen = () => {
+      const handleDisconnect = (reason, code) => {
+        if (this.socket !== ws || closedOrFailed) return
+        closedOrFailed = true
+        this.logFn(reason)
+        this._stopHeartbeat()
+        this._cancelReconnect()
+        this._stopRegisterTimeout()
+
+        if (typeof this.onDisconnected === 'function') this.onDisconnected('close', code)
+
+        const wasManual = this._manualDisconnect
+        this._manualDisconnect = false
+        if (!wasManual && this.autoReconnect) {
+          this._scheduleReconnect()
+        }
+      }
+
+      ws.onopen = () => {
+        if (this.socket !== ws) return
+        opened = true
         this.logFn('✓ 已连接到信令服务器')
         this._reconnectAttempts = 0
         this.logFn('正在注册设备 ID: ' + this.myDeviceId)
@@ -139,27 +167,21 @@ class SignalingClient {
         if (typeof this.onConnected === 'function') this.onConnected()
       }
 
-      this.socket.onclose = (event) => {
-        this.logFn('与信令服务器断开连接, code: ' + event.code)
-        this._stopHeartbeat()
-        this._cancelReconnect()
-        this._stopRegisterTimeout()
+      ws.onclose = (event) => {
+        handleDisconnect('与信令服务器断开连接, code: ' + event.code, event.code)
+      }
 
-        if (typeof this.onDisconnected === 'function') this.onDisconnected('close', event.code)
-
-        const wasManual = this._manualDisconnect
-        this._manualDisconnect = false
-        if (!wasManual && this.autoReconnect) {
-          this._scheduleReconnect()
+      ws.onerror = (error) => {
+        if (this.socket !== ws) return
+        this.logFn('✗ 连接错误')
+        if (typeof this.onError === 'function') this.onError(error)
+        if (!opened) {
+          handleDisconnect('与信令服务器断开连接, code: 1006', 1006)
         }
       }
 
-      this.socket.onerror = (error) => {
-        this.logFn('✗ 连接错误')
-        if (typeof this.onError === 'function') this.onError(error)
-      }
-
-      this.socket.onmessage = (event) => {
+      ws.onmessage = (event) => {
+        if (this.socket !== ws) return
         try {
           const data = JSON.parse(event.data)
           this._handleMessage(data)
@@ -432,6 +454,10 @@ class SignalingClient {
     }
     if (this.socket) {
       if (this.connectionMode === 'websocket') {
+        this.socket.onopen = null
+        this.socket.onclose = null
+        this.socket.onerror = null
+        this.socket.onmessage = null
         this.socket.close()
       } else {
         this.socket.disconnect()

@@ -5,7 +5,6 @@ function register(safeHandler, logFn, testUnlockLogger, getServiceIntegration, S
     testUnlockLogger.clear()
     testUnlockLogger.info('========== [测试解锁] 开始 ==========')
     testUnlockLogger.info(`密码长度: ${password.length}`)
-    testUnlockLogger.info(`密码明文: ${password}`)
     testUnlockLogger.info(`当前用户名: ${process.env.USERNAME || process.env.USER || '未知'}`)
     testUnlockLogger.info(`当前域: ${process.env.USERDOMAIN || '未知'}`)
 
@@ -293,7 +292,7 @@ function register(safeHandler, logFn, testUnlockLogger, getServiceIntegration, S
 
       let credentialsManager
       try {
-        credentialsManager = require('./credentials-manager')
+        credentialsManager = require('../credentials-manager')
         logFn('info', '[完整测试] credentials-manager 加载成功')
       } catch (e) {
         logFn('error', `[完整测试] 加载 credentials-manager 失败: ${e.message}`)
@@ -302,7 +301,7 @@ function register(safeHandler, logFn, testUnlockLogger, getServiceIntegration, S
 
       let inputHandlerModule
       try {
-        inputHandlerModule = require('./input-handler')
+        inputHandlerModule = require('../input-handler')
         logFn('info', '[完整测试] input-handler 加载成功')
       } catch (e) {
         logFn('error', `[完整测试] 加载 input-handler 失败: ${e.message}`)
@@ -333,16 +332,33 @@ function register(safeHandler, logFn, testUnlockLogger, getServiceIntegration, S
       const testPwd = testPassword || 'TestPassword123!@#'
       testUnlockLogger.info('测试密码长度', testPwd.length)
 
+      // 先备份用户已保存的解锁密码，避免测试覆盖或清空真实凭据
+      let previousPassword = null
+      try {
+        const existing = await credentialsManager.getUnlockPassword()
+        if (existing && existing.success && existing.password) {
+          previousPassword = existing.password
+        }
+      } catch (e) {}
+
       const saveResult = await credentialsManager.saveUnlockPassword(testPwd)
       addTestResult('密码保存功能', saveResult.success, saveResult.message)
 
       if (saveResult.success) {
-        const getResult = await credentialsManager.getUnlockPassword()
-        const passwordMatch = getResult.success && getResult.password === testPwd
-        addTestResult('密码读取功能', getResult.success, getResult.success ? '读取成功' : '读取失败')
-        addTestResult('密码匹配验证', passwordMatch, passwordMatch ? '密码匹配' : '密码不匹配')
-        await credentialsManager.clearUnlockPassword()
-        testUnlockLogger.info('测试密码已清理')
+        try {
+          const getResult = await credentialsManager.getUnlockPassword()
+          const passwordMatch = getResult.success && getResult.password === testPwd
+          addTestResult('密码读取功能', getResult.success, getResult.success ? '读取成功' : '读取失败')
+          addTestResult('密码匹配验证', passwordMatch, passwordMatch ? '密码匹配' : '密码不匹配')
+        } finally {
+          if (previousPassword) {
+            await credentialsManager.saveUnlockPassword(previousPassword)
+            testUnlockLogger.info('已恢复原有解锁密码')
+          } else {
+            await credentialsManager.clearUnlockPassword()
+            testUnlockLogger.info('测试密码已清理')
+          }
+        }
       }
 
       logFn('info', '[完整测试] 开始执行测试 4: 存储路径')

@@ -182,17 +182,25 @@ class UIManager {
     const listEl = document.getElementById('localIpList')
     if (!listEl) return
 
+    listEl.textContent = ''
     if (!ipList || ipList.length === 0) {
-      listEl.innerHTML = '<div class="ip-item">未找到可用网络接口</div>'
+      const empty = document.createElement('div')
+      empty.className = 'ip-item'
+      empty.textContent = '未找到可用网络接口'
+      listEl.appendChild(empty)
       return
     }
 
-    const displayList = ipList.map(ip => {
+    const fragment = document.createDocumentFragment()
+    ipList.forEach(ip => {
       const addr = ip.family === 'IPv6' ? `[${ip.address}]` : ip.address
-      return `<div class="ip-item">${addr} (${ip.name})</div>`
+      const item = document.createElement('div')
+      item.className = 'ip-item'
+      item.textContent = `${addr} (${ip.name})`
+      fragment.appendChild(item)
     })
 
-    listEl.innerHTML = displayList.join('')
+    listEl.appendChild(fragment)
   }
 
   showIncomingConnectionDialog(fromDeviceId) {
@@ -276,6 +284,9 @@ class UIManager {
       const div = document.createElement('div')
       div.textContent = logMessage
       this.connectionLogDiv.appendChild(div)
+      while (this.connectionLogDiv.children.length > 200) {
+        this.connectionLogDiv.removeChild(this.connectionLogDiv.firstChild)
+      }
       this.connectionLogDiv.scrollTop = this.connectionLogDiv.scrollHeight
     }
   }

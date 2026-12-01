@@ -65,23 +65,43 @@ function readClipboard() {
 /**
  * 写入剪贴板内容（带回环抑制）
  */
+const MAX_CLIPBOARD_TEXT_LEN = 5 * 1024 * 1024
+const IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp|bmp);base64,[A-Za-z0-9+/=]+$/
+
 function writeClipboard(data) {
     try {
+        if (!data || typeof data !== 'object') {
+            return { success: false, error: '无效的剪贴板数据' }
+        }
         let contentUpdated = false
         
         // 优先写入图片（如果同时有文本和图片，图片可覆盖文本）
-        if (data.imageDataUrl) {
+        if (data.imageDataUrl !== undefined && data.imageDataUrl !== null) {
+            if (typeof data.imageDataUrl !== 'string' ||
+                data.imageDataUrl.length > MAX_CLIPBOARD_TEXT_LEN * 2 ||
+                !IMAGE_DATA_URL_RE.test(data.imageDataUrl)) {
+                return { success: false, error: '无效的图片数据格式' }
+            }
             const img = nativeImage.createFromDataURL(data.imageDataUrl)
+            if (img.isEmpty()) {
+                return { success: false, error: '图片数据解码为空' }
+            }
             clipboard.writeImage(img)
             contentUpdated = true
         }
         
-        if (data.text) {
+        if (typeof data.text === 'string' && data.text.length > 0) {
+            if (data.text.length > MAX_CLIPBOARD_TEXT_LEN) {
+                return { success: false, error: '文本超出大小限制' }
+            }
             clipboard.writeText(data.text)
             contentUpdated = true
         }
         
-        if (data.html) {
+        if (typeof data.html === 'string' && data.html.length > 0) {
+            if (data.html.length > MAX_CLIPBOARD_TEXT_LEN) {
+                return { success: false, error: 'HTML超出大小限制' }
+            }
             clipboard.writeHTML(data.html)
             contentUpdated = true
         }
@@ -115,12 +135,19 @@ function register(safeHandler, logFn) {
     }, 'clipboard:write'))
 
     ipcMain.handle('clipboard:hasFormat', safeHandler(async (event, format) => {
+        if (typeof format !== 'string' || format.length === 0 || format.length > 128) {
+            return { hasFormat: false, availableFormats: [] }
+        }
         const available = clipboard.availableFormats()
         return { hasFormat: available.includes(format), availableFormats: available }
     }, 'clipboard:hasFormat'))
 
     ipcMain.handle('clipboard:startMonitor', safeHandler(async (event, interval = 500) => {
         stopMonitor()  // 先停止旧监控
+        const numericInterval = Number(interval)
+        const safeInterval = Number.isFinite(numericInterval)
+            ? Math.min(Math.max(Math.round(numericInterval), 200), 60000)
+            : 500
         
         lastClipboardHash = getClipboardHash()
         
@@ -141,10 +168,10 @@ function register(safeHandler, logFn) {
                     }
                 })
             }
-        }, interval)
+        }, safeInterval)
         
-        logFn('info', '剪贴板监测已启动（间隔=' + interval + 'ms）')
-        return { success: true }
+        if (logFn) logFn('info', '剪贴板监测已启动（间隔=' + safeInterval + 'ms）')
+        return { success: true, interval: safeInterval }
     }, 'clipboard:startMonitor'))
 
     ipcMain.handle('clipboard:stopMonitor', safeHandler(async () => {

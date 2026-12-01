@@ -1,4 +1,5 @@
 const { ipcMain } = require('electron')
+const { VALIDATORS } = require('../../../shared/ipc-validator')
 
 function register(safeHandler, directServer, inputHandler) {
   ipcMain.handle('get-local-ips', safeHandler(() => {
@@ -10,6 +11,9 @@ function register(safeHandler, directServer, inputHandler) {
   }, 'get-local-ips'))
 
   ipcMain.handle('start-direct-server', safeHandler(async (event, port) => {
+    if (!VALIDATORS.port(port)) {
+      return { success: false, error: '无效的端口号' }
+    }
     try {
       return await directServer.startDirectServerImpl(port)
     } catch (e) {
@@ -26,6 +30,9 @@ function register(safeHandler, directServer, inputHandler) {
   }, 'stop-direct-server'))
 
   ipcMain.handle('connect-direct-client', safeHandler(async (event, params) => {
+    if (!params || !VALIDATORS.host(params.host) || !VALIDATORS.port(params.port)) {
+      return { success: false, error: '无效的主机或端口参数' }
+    }
     try {
       return await directServer.connectDirectClientImpl(params.host, params.port)
     } catch (e) {
@@ -34,6 +41,9 @@ function register(safeHandler, directServer, inputHandler) {
   }, 'connect-direct-client'))
 
   ipcMain.handle('send-direct-message', safeHandler(async (event, params) => {
+    if (!params || typeof params.clientId !== 'string' || !params.clientId || params.message === undefined) {
+      return { success: false, error: '无效的直连消息参数' }
+    }
     try {
       return await directServer.sendDirectMessageImpl(params.clientId, params.message)
     } catch (e) {

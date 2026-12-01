@@ -75,6 +75,17 @@ function log(message) {
   }
 }
 
+function _renderEmptyBox(container, lines) {
+  container.textContent = ''
+  const emptyDiv = document.createElement('div')
+  emptyDiv.className = 'history-empty'
+  lines.forEach((line, idx) => {
+    if (idx > 0) emptyDiv.appendChild(document.createElement('br'))
+    emptyDiv.appendChild(document.createTextNode(line))
+  })
+  container.appendChild(emptyDiv)
+}
+
 function renderHistory(type) {
   const history = historyManager.loadHistory(type)
   const listId = type === 'direct' ? 'directHistoryList' : 'signalingHistoryList'
@@ -83,33 +94,58 @@ function renderHistory(type) {
   if (!listEl) return
 
   if (history.length === 0) {
-    listEl.innerHTML = '<div class="history-empty">暂无历史连接记录</div>'
+    _renderEmptyBox(listEl, ['暂无历史连接记录'])
     return
   }
 
-  listEl.innerHTML = history.map((item, index) => {
+  listEl.textContent = ''
+  const fragment = document.createDocumentFragment()
+
+  history.forEach((item, index) => {
     const time = new Date(item.timestamp).toLocaleString('zh-CN')
-    let targetText = ''
+    const targetText = type === 'direct'
+      ? `${item.ip}:${item.port}`
+      : `设备: ${item.deviceId}`
 
-    if (type === 'direct') {
-      targetText = `${item.ip}:${item.port}`
-    } else {
-      targetText = `设备: ${item.deviceId}`
-    }
+    const row = document.createElement('div')
+    row.className = 'history-item'
 
-    return `
-      <div class="history-item">
-        <div class="history-info">
-          <div class="history-target">${targetText}</div>
-          <div class="history-time">${time}</div>
-        </div>
-        <div class="history-actions">
-          <button class="history-btn history-btn-connect" onclick="reconnectFromHistory('${type}', ${index})">重连</button>
-          <button class="history-btn history-btn-delete" onclick="deleteFromHistory('${type}', ${index})">删除</button>
-        </div>
-      </div>
-    `
-  }).join('')
+    const infoDiv = document.createElement('div')
+    infoDiv.className = 'history-info'
+
+    const targetDiv = document.createElement('div')
+    targetDiv.className = 'history-target'
+    targetDiv.textContent = targetText
+
+    const timeDiv = document.createElement('div')
+    timeDiv.className = 'history-time'
+    timeDiv.textContent = time
+
+    infoDiv.appendChild(targetDiv)
+    infoDiv.appendChild(timeDiv)
+
+    const actionsDiv = document.createElement('div')
+    actionsDiv.className = 'history-actions'
+
+    const connectBtn = document.createElement('button')
+    connectBtn.className = 'history-btn history-btn-connect'
+    connectBtn.textContent = '重连'
+    connectBtn.addEventListener('click', () => reconnectFromHistory(type, index))
+
+    const deleteBtn = document.createElement('button')
+    deleteBtn.className = 'history-btn history-btn-delete'
+    deleteBtn.textContent = '删除'
+    deleteBtn.addEventListener('click', () => deleteFromHistory(type, index))
+
+    actionsDiv.appendChild(connectBtn)
+    actionsDiv.appendChild(deleteBtn)
+
+    row.appendChild(infoDiv)
+    row.appendChild(actionsDiv)
+    fragment.appendChild(row)
+  })
+
+  listEl.appendChild(fragment)
 }
 
 function reconnectFromHistory(type, index) {
@@ -162,28 +198,57 @@ function renderDeviceList(devices) {
   if (!container) return
 
   if (!devices || devices.length === 0) {
-    container.innerHTML = '<div class="history-empty">暂无已保存的设备<br>连接成功后会自动添加</div>'
+    _renderEmptyBox(container, ['暂无已保存的设备', '连接成功后会自动添加'])
     return
   }
 
-  container.innerHTML = devices.map((device, index) => {
+  container.textContent = ''
+  const fragment = document.createDocumentFragment()
+
+  devices.forEach((device) => {
     const alias = device.alias || ''
     const displayName = alias ? `${alias} (${device.deviceId})` : device.deviceId
     const lastConnected = device.lastConnected ? new Date(device.lastConnected).toLocaleDateString('zh-CN') : '未连接'
-    
-    return `
-      <div class="history-item">
-        <div class="history-info">
-          <div class="history-target">${displayName}</div>
-          <div class="history-time">最后连接: ${lastConnected}</div>
-        </div>
-        <div class="history-actions">
-          <button class="history-btn history-btn-connect" onclick="connectFromDeviceList('${device.deviceId}')">连接</button>
-          <button class="history-btn history-btn-delete" onclick="removeDeviceFromList('${device.deviceId}')">删除</button>
-        </div>
-      </div>
-    `
-  }).join('')
+
+    const row = document.createElement('div')
+    row.className = 'history-item'
+
+    const infoDiv = document.createElement('div')
+    infoDiv.className = 'history-info'
+
+    const targetDiv = document.createElement('div')
+    targetDiv.className = 'history-target'
+    targetDiv.textContent = displayName
+
+    const timeDiv = document.createElement('div')
+    timeDiv.className = 'history-time'
+    timeDiv.textContent = `最后连接: ${lastConnected}`
+
+    infoDiv.appendChild(targetDiv)
+    infoDiv.appendChild(timeDiv)
+
+    const actionsDiv = document.createElement('div')
+    actionsDiv.className = 'history-actions'
+
+    const connectBtn = document.createElement('button')
+    connectBtn.className = 'history-btn history-btn-connect'
+    connectBtn.textContent = '连接'
+    connectBtn.addEventListener('click', () => connectFromDeviceList(device.deviceId))
+
+    const deleteBtn = document.createElement('button')
+    deleteBtn.className = 'history-btn history-btn-delete'
+    deleteBtn.textContent = '删除'
+    deleteBtn.addEventListener('click', () => removeDeviceFromList(device.deviceId))
+
+    actionsDiv.appendChild(connectBtn)
+    actionsDiv.appendChild(deleteBtn)
+
+    row.appendChild(infoDiv)
+    row.appendChild(actionsDiv)
+    fragment.appendChild(row)
+  })
+
+  container.appendChild(fragment)
 }
 
 function manageDeviceList() {
@@ -450,29 +515,76 @@ function selectServerControlled(index) {
   log('已选择信令服务器: ' + server.name)
 }
 
-function renderServerListControlled() {
-  const listEl = document.getElementById('controlledSignalingServerList')
+function _renderServerListSafe(elementId, onSelect, onEdit, onDelete) {
+  const listEl = document.getElementById(elementId)
   if (!listEl) return
-  
+
   const servers = historyManager.getServers()
   if (servers.length === 0) {
-    listEl.innerHTML = '<div class="history-empty">暂无已保存的信令服务器<br>请添加后从列表选择</div>'
+    _renderEmptyBox(listEl, ['暂无已保存的信令服务器', '请添加后从列表选择'])
     return
   }
-  
-  listEl.innerHTML = servers.map((server, index) => {
+
+  listEl.textContent = ''
+  const fragment = document.createDocumentFragment()
+
+  servers.forEach((server, index) => {
     const time = new Date(server.timestamp).toLocaleDateString()
-    return `<div class="history-item" onclick="selectServerControlled(${index})">
-      <div class="history-info">
-        <div class="history-target">${server.name}</div>
-        <div class="history-meta">${server.url} · ${time}</div>
-      </div>
-      <div class="history-actions">
-        <button class="history-btn history-btn-connect" onclick="event.stopPropagation(); editSignalingServerControlled(${index})">编辑</button>
-        <button class="history-btn history-btn-delete" onclick="event.stopPropagation(); deleteSignalingServerControlled(${index})">删除</button>
-      </div>
-    </div>`
-  }).join('')
+    const row = document.createElement('div')
+    row.className = 'history-item'
+    row.addEventListener('click', () => onSelect(index))
+
+    const infoDiv = document.createElement('div')
+    infoDiv.className = 'history-info'
+
+    const targetDiv = document.createElement('div')
+    targetDiv.className = 'history-target'
+    targetDiv.textContent = server.name || ''
+
+    const metaDiv = document.createElement('div')
+    metaDiv.className = 'history-meta'
+    metaDiv.textContent = `${server.url || ''} · ${time}`
+
+    infoDiv.appendChild(targetDiv)
+    infoDiv.appendChild(metaDiv)
+
+    const actionsDiv = document.createElement('div')
+    actionsDiv.className = 'history-actions'
+
+    const editBtn = document.createElement('button')
+    editBtn.className = 'history-btn history-btn-connect'
+    editBtn.textContent = '编辑'
+    editBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      onEdit(index)
+    })
+
+    const deleteBtn = document.createElement('button')
+    deleteBtn.className = 'history-btn history-btn-delete'
+    deleteBtn.textContent = '删除'
+    deleteBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      onDelete(index)
+    })
+
+    actionsDiv.appendChild(editBtn)
+    actionsDiv.appendChild(deleteBtn)
+
+    row.appendChild(infoDiv)
+    row.appendChild(actionsDiv)
+    fragment.appendChild(row)
+  })
+
+  listEl.appendChild(fragment)
+}
+
+function renderServerListControlled() {
+  _renderServerListSafe(
+    'controlledSignalingServerList',
+    selectServerControlled,
+    editSignalingServerControlled,
+    deleteSignalingServerControlled
+  )
 }
 
 function onAddServerClickControlled() {
@@ -502,28 +614,12 @@ function selectServer(index) {
 }
 
 function renderServerList() {
-  const listEl = document.getElementById('signalingServerList')
-  if (!listEl) return
-  
-  const servers = historyManager.getServers()
-  if (servers.length === 0) {
-    listEl.innerHTML = '<div class="history-empty">暂无已保存的信令服务器<br>请添加后从列表选择</div>'
-    return
-  }
-  
-  listEl.innerHTML = servers.map((server, index) => {
-    const time = new Date(server.timestamp).toLocaleDateString()
-    return `<div class="history-item" onclick="selectServer(${index})">
-      <div class="history-info">
-        <div class="history-target">${server.name}</div>
-        <div class="history-meta">${server.url} · ${time}</div>
-      </div>
-      <div class="history-actions">
-        <button class="history-btn history-btn-connect" onclick="event.stopPropagation(); editSignalingServer(${index})">编辑</button>
-        <button class="history-btn history-btn-delete" onclick="event.stopPropagation(); deleteSignalingServer(${index})">删除</button>
-      </div>
-    </div>`
-  }).join('')
+  _renderServerListSafe(
+    'signalingServerList',
+    selectServer,
+    editSignalingServer,
+    deleteSignalingServer
+  )
 }
 
 function selectRole(role) {
@@ -609,6 +705,9 @@ function closeSettingsPage() {
   log('关闭设置页面')
 }
 
+let _boundControlledApi = null
+let _boundControllerApi = null
+
 async function initControlled() {
   myDeviceId = await window.electronAPI.getDeviceId()
   uiManager.setDeviceId(myDeviceId)
@@ -617,19 +716,23 @@ async function initControlled() {
 
   log('YCDesk 被控端初始化完成，设备ID: ' + myDeviceId)
 
-  window.electronAPI.on('direct-incoming-connection', (data) => {
-    log('收到来自 ' + data.remoteAddress + ':' + data.remotePort + ' 的连接')
-    directManager.startControlledConnection(data.clientId)
-  })
+  if (_boundControlledApi !== window.electronAPI) {
+    _boundControlledApi = window.electronAPI
 
-  window.electronAPI.on('direct-message', async (data) => {
-    await directManager.handleMessage(data.clientId, data.message)
-  })
+    window.electronAPI.on('direct-incoming-connection', (data) => {
+      log('收到来自 ' + data.remoteAddress + ':' + data.remotePort + ' 的连接')
+      directManager.startControlledConnection(data.clientId)
+    })
 
-  window.electronAPI.on('direct-connection-closed', (data) => {
-    log('连接已关闭')
-    uiManager.updateServerStatus('就绪', 'disconnected')
-  })
+    window.electronAPI.on('direct-message', async (data) => {
+      await directManager.handleMessage(data.clientId, data.message)
+    })
+
+    window.electronAPI.on('direct-connection-closed', (data) => {
+      log('连接已关闭')
+      uiManager.updateServerStatus('就绪', 'disconnected')
+    })
+  }
 
   renderServerListControlled()
   await getLocalIps()
@@ -647,63 +750,67 @@ async function initController() {
 
   log('YCDesk 主控端初始化完成，设备ID: ' + myDeviceId)
 
-  window.electronAPI.on('direct-message', async (data) => {
-    await directManager.handleMessage(data.clientId, data.message)
-  })
+  if (_boundControllerApi !== window.electronAPI) {
+    _boundControllerApi = window.electronAPI
 
-  window.electronAPI.on('direct-connection-closed', (data) => {
-    log('连接已关闭')
-  })
+    window.electronAPI.on('direct-message', async (data) => {
+      await directManager.handleMessage(data.clientId, data.message)
+    })
 
-  window.electronAPI.on('remote-window-ready', async () => {
-    log('收到远程窗口准备就绪信号')
-    
-    if (signalingManager && signalingManager.pendingStartSignal) {
-      log('发送信令模式启动信号到远程窗口: ' + JSON.stringify(signalingManager.pendingStartSignal))
-      try {
-        const result = await window.electronAPI.sendToRemoteWindow('signaling-mode-start', signalingManager.pendingStartSignal)
-        log('sendToRemoteWindow 返回: ' + JSON.stringify(result))
-      } catch (error) {
-        log('sendToRemoteWindow 错误: ' + error.message)
+    window.electronAPI.on('direct-connection-closed', (data) => {
+      log('连接已关闭')
+    })
+
+    window.electronAPI.on('remote-window-ready', async () => {
+      log('收到远程窗口准备就绪信号')
+      
+      if (signalingManager && signalingManager.pendingStartSignal) {
+        log('发送信令模式启动信号到远程窗口: ' + JSON.stringify(signalingManager.pendingStartSignal))
+        try {
+          const result = await window.electronAPI.sendToRemoteWindow('signaling-mode-start', signalingManager.pendingStartSignal)
+          log('sendToRemoteWindow 返回: ' + JSON.stringify(result))
+        } catch (error) {
+          log('sendToRemoteWindow 错误: ' + error.message)
+        }
+        signalingManager.pendingStartSignal = null
       }
-      signalingManager.pendingStartSignal = null
-    }
-    
-    if (directManager && directManager.pendingStartSignal) {
-      log('发送直连模式启动信号到远程窗口: ' + JSON.stringify(directManager.pendingStartSignal))
-      try {
-        const result = await window.electronAPI.sendToRemoteWindow('direct-mode-start', directManager.pendingStartSignal)
-        log('sendToRemoteWindow 返回: ' + JSON.stringify(result))
-      } catch (error) {
-        log('sendToRemoteWindow 错误: ' + error.message)
+      
+      if (directManager && directManager.pendingStartSignal) {
+        log('发送直连模式启动信号到远程窗口: ' + JSON.stringify(directManager.pendingStartSignal))
+        try {
+          const result = await window.electronAPI.sendToRemoteWindow('direct-mode-start', directManager.pendingStartSignal)
+          log('sendToRemoteWindow 返回: ' + JSON.stringify(result))
+        } catch (error) {
+          log('sendToRemoteWindow 错误: ' + error.message)
+        }
+        directManager.pendingStartSignal = null
       }
-      directManager.pendingStartSignal = null
-    }
-  })
-
-  window.electronAPI.on('webrtc-offer', async (data) => {
-    log('收到远程窗口的offer，转发给被控端')
-    directManager.sendMessage({
-      type: 'offer',
-      offer: data.offer
     })
-  })
 
-  window.electronAPI.on('webrtc-answer', async (data) => {
-    log('收到远程窗口的answer，转发给被控端')
-    directManager.sendMessage({
-      type: 'answer',
-      answer: data.answer
+    window.electronAPI.on('webrtc-offer', async (data) => {
+      log('收到远程窗口的offer，转发给被控端')
+      directManager.sendMessage({
+        type: 'offer',
+        offer: data.offer
+      })
     })
-  })
 
-  window.electronAPI.on('webrtc-ice-candidate', async (data) => {
-    log('收到远程窗口的ICE候选，转发给被控端')
-    directManager.sendMessage({
-      type: 'ice-candidate',
-      candidate: data.candidate
+    window.electronAPI.on('webrtc-answer', async (data) => {
+      log('收到远程窗口的answer，转发给被控端')
+      directManager.sendMessage({
+        type: 'answer',
+        answer: data.answer
+      })
     })
-  })
+
+    window.electronAPI.on('webrtc-ice-candidate', async (data) => {
+      log('收到远程窗口的ICE候选，转发给被控端')
+      directManager.sendMessage({
+        type: 'ice-candidate',
+        candidate: data.candidate
+      })
+    })
+  }
 
   renderHistory('direct')
   renderHistory('signaling')
@@ -941,27 +1048,51 @@ function renderDeviceListControlled(devices) {
   if (!container) return
 
   if (!devices || devices.length === 0) {
-    container.innerHTML = '<div class="history-empty">暂无已保存的设备<br>连接成功后会自动添加</div>'
+    _renderEmptyBox(container, ['暂无已保存的设备', '连接成功后会自动添加'])
     return
   }
 
-  container.innerHTML = devices.map((device, index) => {
+  container.textContent = ''
+  const fragment = document.createDocumentFragment()
+
+  devices.forEach((device) => {
     const alias = device.alias || ''
     const displayName = alias ? `${alias} (${device.deviceId})` : device.deviceId
     const lastConnected = device.lastConnected ? new Date(device.lastConnected).toLocaleDateString('zh-CN') : '未连接'
-    
-    return `
-      <div class="history-item">
-        <div class="history-info">
-          <div class="history-target">${displayName}</div>
-          <div class="history-time">最后连接: ${lastConnected}</div>
-        </div>
-        <div class="history-actions">
-          <button class="history-btn history-btn-delete" onclick="removeDeviceFromListControlled('${device.deviceId}')">删除</button>
-        </div>
-      </div>
-    `
-  }).join('')
+
+    const row = document.createElement('div')
+    row.className = 'history-item'
+
+    const infoDiv = document.createElement('div')
+    infoDiv.className = 'history-info'
+
+    const targetDiv = document.createElement('div')
+    targetDiv.className = 'history-target'
+    targetDiv.textContent = displayName
+
+    const timeDiv = document.createElement('div')
+    timeDiv.className = 'history-time'
+    timeDiv.textContent = `最后连接: ${lastConnected}`
+
+    infoDiv.appendChild(targetDiv)
+    infoDiv.appendChild(timeDiv)
+
+    const actionsDiv = document.createElement('div')
+    actionsDiv.className = 'history-actions'
+
+    const deleteBtn = document.createElement('button')
+    deleteBtn.className = 'history-btn history-btn-delete'
+    deleteBtn.textContent = '删除'
+    deleteBtn.addEventListener('click', () => removeDeviceFromListControlled(device.deviceId))
+
+    actionsDiv.appendChild(deleteBtn)
+
+    row.appendChild(infoDiv)
+    row.appendChild(actionsDiv)
+    fragment.appendChild(row)
+  })
+
+  container.appendChild(fragment)
 }
 
 function manageDeviceListControlled() {

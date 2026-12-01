@@ -166,11 +166,15 @@ function showAlert(title, content) {
 
 function setButtonLoading(button, loading) {
   if (!button) return
-  
+
   if (loading) {
     button.disabled = true
     button.dataset.originalText = button.textContent
-    button.innerHTML = `<span class="loading-spinner"></span>${button.dataset.originalText}`
+    button.textContent = ''
+    const spinner = document.createElement('span')
+    spinner.className = 'loading-spinner'
+    button.appendChild(spinner)
+    button.appendChild(document.createTextNode(button.dataset.originalText))
   } else {
     button.disabled = false
     button.textContent = button.dataset.originalText || button.textContent
@@ -228,21 +232,23 @@ function initKeyboardShortcuts() {
   })
 }
 
-module.exports = {
-  log,
-  setConnectionLogDiv,
-  updateServerStatus,
-  copyDeviceId,
-  getControlledServerUrl,
-  getControllerServerUrl,
-  openRemoteWindow,
-  showToast,
-  showModal,
-  showConfirm,
-  showDangerConfirm,
-  showAlert,
-  setButtonLoading,
-  formatBytes,
-  formatDuration,
-  initKeyboardShortcuts
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    log,
+    setConnectionLogDiv,
+    updateServerStatus,
+    copyDeviceId,
+    getControlledServerUrl,
+    getControllerServerUrl,
+    openRemoteWindow,
+    showToast,
+    showModal,
+    showConfirm,
+    showDangerConfirm,
+    showAlert,
+    setButtonLoading,
+    formatBytes,
+    formatDuration,
+    initKeyboardShortcuts
+  }
 }

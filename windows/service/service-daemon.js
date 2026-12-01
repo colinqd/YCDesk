@@ -92,10 +92,10 @@ function stopKeepAlive() {
  * 启动服务
  * 使用 Promise 互斥锁确保同一时间只有一个 start() 执行
  */
-async function start() {
+function start() {
   // 如果已有启动操作进行中，返回现有 Promise
   if (_startPromise) return _startPromise
-  if (isRunning) return
+  if (isRunning) return Promise.resolve()
 
   _startPromise = (async () => {
     try {
@@ -175,6 +175,7 @@ async function start() {
       // 保活：确保 Node.js 事件循环不会退出
       startKeepAlive()
     } finally {
+      await Promise.resolve()
       _startPromise = null
     }
   })()
@@ -186,10 +187,10 @@ async function start() {
  * 停止服务
  * 使用 Promise 互斥锁确保同一时间只有一个 stop() 执行
  */
-async function stop() {
+function stop() {
   // 如果已有停止操作进行中，返回现有 Promise
   if (_stopPromise) return _stopPromise
-  if (!isRunning) return
+  if (!isRunning) return Promise.resolve()
 
   _stopPromise = (async () => {
     try {
@@ -216,6 +217,7 @@ async function stop() {
 
       logger.info('YCDeskService 已停止')
     } finally {
+      await Promise.resolve()
       _stopPromise = null
     }
   })()

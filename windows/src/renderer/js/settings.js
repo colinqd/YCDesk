@@ -291,16 +291,18 @@ async function installCredProvider() {
   progressDiv.style.display = 'block'
   progressText.textContent = '请求管理员权限...'
 
+  const onProgress = (data) => {
+    progressText.textContent = data.message
+    if (data.status === 'success') {
+      log(data.message)
+    } else if (data.status === 'error') {
+      console.error(data.message)
+    }
+  }
+
   try {
     // 监听进度事件
-    window.electronAPI.on('credProvider:progress', (data) => {
-      progressText.textContent = data.message
-      if (data.status === 'success') {
-        log(data.message)
-      } else if (data.status === 'error') {
-        console.error(data.message)
-      }
-    })
+    window.electronAPI.on('credProvider:progress', onProgress)
 
     const result = await window.electronAPI.installCredProvider()
 
@@ -316,6 +318,9 @@ async function installCredProvider() {
     console.error('安装 Credential Provider 失败:', e)
     showMessage('安装失败: ' + e.message)
   } finally {
+    if (window.electronAPI && window.electronAPI.removeListener) {
+      window.electronAPI.removeListener('credProvider:progress', onProgress)
+    }
     progressDiv.style.display = 'none'
   }
 }
@@ -330,10 +335,12 @@ async function uninstallCredProvider() {
   progressDiv.style.display = 'block'
   progressText.textContent = '请求管理员权限...'
 
+  const onProgress = (data) => {
+    progressText.textContent = data.message
+  }
+
   try {
-    window.electronAPI.on('credProvider:progress', (data) => {
-      progressText.textContent = data.message
-    })
+    window.electronAPI.on('credProvider:progress', onProgress)
 
     const result = await window.electronAPI.uninstallCredProvider()
 
@@ -349,6 +356,9 @@ async function uninstallCredProvider() {
     console.error('卸载 Credential Provider 失败:', e)
     showMessage('卸载失败: ' + e.message)
   } finally {
+    if (window.electronAPI && window.electronAPI.removeListener) {
+      window.electronAPI.removeListener('credProvider:progress', onProgress)
+    }
     progressDiv.style.display = 'none'
   }
 }

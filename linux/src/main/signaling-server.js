@@ -36,15 +36,25 @@ class SignalingServer {
   }
 
   async connect(serverUrl) {
+    if (typeof serverUrl !== 'string' || !serverUrl.trim()) {
+      return { success: false, error: '无效的信令服务器地址' };
+    }
     if (this.socket && this.socket.connected) {
       this._log('info', '已经连接到信令服务器');
       return { success: true, message: '已连接' };
+    }
+    if (this.socket) {
+      try {
+        this.socket.removeAllListeners();
+        this.socket.disconnect();
+      } catch (e) {}
+      this.socket = null;
     }
 
     try {
       this._log('info', '正在连接信令服务器:', serverUrl);
 
-      this.socket = io(serverUrl, {
+      this.socket = io(serverUrl.trim(), {
         transports: ['websocket', 'polling'],
         reconnection: true,
         reconnectionAttempts: 10,
@@ -53,6 +63,14 @@ class SignalingServer {
       });
 
       return new Promise((resolve) => {
+        let settled = false;
+        const settle = (res) => {
+          if (!settled) {
+            settled = true;
+            resolve(res);
+          }
+        };
+
         this.socket.on('connect', () => {
           this.isConnected = true;
           this._log('info', '信令服务器连接成功，Socket ID:', this.socket.id);
@@ -60,13 +78,13 @@ class SignalingServer {
           this.socket.emit('register', this.deviceId);
           this._log('info', '设备已注册:', this.deviceId);
           
-          resolve({ success: true, message: '连接成功' });
+          settle({ success: true, message: '连接成功' });
         });
 
         this.socket.on('connect_error', (error) => {
           this.isConnected = false;
           this._log('error', '信令服务器连接失败:', error.message);
-          resolve({ success: false, error: error.message });
+          settle({ success: false, error: error.message });
         });
 
         this.socket.on('disconnect', (reason) => {

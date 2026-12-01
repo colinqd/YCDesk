@@ -8,6 +8,7 @@
  */
 
 import { createLogger, LogLevel } from '../utils/logger.js'
+import { secureDeviceId } from '../utils/id-generator.js'
 
 const log = createLogger({
     prefix: 'ElectronAdapter',
@@ -41,7 +42,7 @@ export const platformAdapter = {
                 return storedId
             }
             
-            const deviceId = 'WIN-' + Math.random().toString(36).substr(2, 9).toUpperCase()
+            const deviceId = secureDeviceId('WIN')
             localStorage.setItem('ycdesk_device_id', deviceId)
             
             log.info('生成设备 ID:', deviceId)
@@ -246,6 +247,44 @@ export const platformAdapter = {
             }
         } catch (error) {
             console.error('发送日志失败:', error)
+        }
+    },
+
+    /**
+     * 开机自启动配置
+     *
+     * @param {boolean} enabled - 是否启用
+     * @returns {Promise<{success: boolean, error?: string}>}
+     */
+    async autoStart(enabled) {
+        try {
+            if (window.electronAPI && window.electronAPI.setAutoLaunch) {
+                await window.electronAPI.setAutoLaunch({ enabled })
+                log.info('开机自启动:', enabled ? '已启用' : '已禁用')
+                return { success: true }
+            }
+            log.warn('electronAPI.setAutoLaunch 不可用')
+            return { success: false, error: 'setAutoLaunch 不可用' }
+        } catch (error) {
+            log.error('配置开机自启动失败:', error)
+            return { success: false, error: error.message }
+        }
+    },
+
+    /**
+     * 输入处理器（平台特定输入实现）
+     *
+     * @returns {{ type: string, start: Function, stop: Function }}
+     */
+    get inputHandler() {
+        return {
+            type: 'robotjs',
+            start() {
+                log.info('启动 robotjs 输入处理器')
+            },
+            stop() {
+                log.info('停止 robotjs 输入处理器')
+            }
         }
     }
 }

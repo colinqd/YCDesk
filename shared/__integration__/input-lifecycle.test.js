@@ -17,16 +17,16 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-const { createConnectedChannelPair } = require('../__test-utils__/webrtc-mocks.js')
-const { eventually, delay } = require('../__test-utils__/eventually.js')
-const {
+import {
   createInputCommand,
   parseInputCommand,
   validateInputCommand,
   normalizeCoordinate,
   INPUT_TYPES,
   MOUSE_BUTTONS,
-} = require('../input-protocol.js')
+} from '../input-protocol.js'
+const { createConnectedChannelPair } = require('../__test-utils__/webrtc-mocks.js')
+const { eventually, delay } = require('../__test-utils__/eventually.js')
 const { DataChannelManager } = require('../data-channel-manager.js')
 
 describe('输入指令生命周期', () => {

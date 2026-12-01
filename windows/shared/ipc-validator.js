@@ -2,7 +2,7 @@ const VALIDATORS = {
   deviceId: (id) => typeof id === 'string' && /^[a-f0-9]{8,64}$/i.test(id),
   password: (pwd) => typeof pwd === 'string' && pwd.length >= 4 && pwd.length <= 128,
   port: (port) => Number.isInteger(port) && port > 0 && port <= 65535,
-  host: (host) => typeof host === 'string' && host.length > 0 && host.length <= 255 && /^[a-zA-Z0-9.\-_]+$/.test(host),
+  host: (host) => typeof host === 'string' && host.length > 0 && host.length <= 255 && /^[a-zA-Z0-9.\-_:\[\]%]+$/.test(host),
   url: (url) => {
     try { new URL(url); return true }
     catch { return false }
@@ -28,7 +28,6 @@ const IPC_SCHEMAS = {
   'add-device': { input: { deviceId: VALIDATORS.deviceId, alias: VALIDATORS.alias }, output: { success: true } },
   'remove-device': { input: { deviceId: VALIDATORS.deviceId }, output: { success: true } },
   'set-password': { input: { password: VALIDATORS.password }, output: { success: true } },
-  'get-password': { input: {}, output: { type: 'string' } },
   'clear-password': { input: {}, output: { success: true } },
   'unlock-remote': { input: { password: VALIDATORS.password }, output: { success: true } },
   'direct-connect': { input: { host: VALIDATORS.host, port: VALIDATORS.port }, output: { success: true } },

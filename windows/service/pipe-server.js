@@ -10,32 +10,51 @@ const PIPE_PATH = '\\\\.\\pipe\\YCDeskServiceControl'
 // 协议常量
 const CMD_GET_SIGNALING_STATUS = 0x0060
 const CMD_NOTIFY_WEBRTC_READY = 0x0061
+const MAX_BODY_LEN = 10 * 1024 * 1024 // 10MB 帧上限，防止异常帧导致 OOM
+const MAX_BUFFER_LEN = 16 * 1024 * 1024
 
 class PipeServer {
   constructor(options = {}) {
     this.logger = options.logger || console
+    this.pipePath = options.pipePath || PIPE_PATH
     this.server = null
     this._clients = new Set()
     this._seq = 0
     this._signalingStatus = null
+    this._stopped = false
   }
 
   /**
    * 启动管道服务
    */
   async start() {
+    if (this.server) {
+      return
+    }
+    this._stopped = false
+
     return new Promise((resolve, reject) => {
-      this.server = net.createServer((client) => {
+      const server = net.createServer((client) => {
         this._handleClient(client)
       })
+      this.server = server
 
-      this.server.on('error', (err) => {
-        this.logger.error('管道服务错误: ' + err.message)
+      const onStartupError = (err) => {
+        this.logger.error('管道服务启动错误: ' + err.message)
+        if (this.server === server) {
+          this.server = null
+        }
         reject(err)
-      })
+      }
 
-      this.server.listen(PIPE_PATH, () => {
-        this.logger.info('管道服务已启动: ' + PIPE_PATH)
+      server.once('error', onStartupError)
+
+      server.listen(this.pipePath, () => {
+        server.removeListener('error', onStartupError)
+        server.on('error', (err) => {
+          this.logger.error('管道服务运行错误: ' + err.message)
+        })
+        this.logger.info('管道服务已启动: ' + this.pipePath)
         resolve()
       })
     })
@@ -45,14 +64,22 @@ class PipeServer {
    * 停止管道服务
    */
   stop() {
+    this._stopped = true
     for (const client of this._clients) {
-      try { client.destroy() } catch (e) {}
+      try {
+        client.removeAllListeners()
+        client.destroy()
+      } catch (e) {}
     }
     this._clients.clear()
 
     if (this.server) {
-      this.server.close()
+      const server = this.server
       this.server = null
+      try {
+        server.removeAllListeners()
+        server.close()
+      } catch (e) {}
     }
     this.logger.info('管道服务已停止')
   }
@@ -61,27 +88,50 @@ class PipeServer {
    * 处理客户端连接
    */
   _handleClient(client) {
+    if (this._stopped) {
+      try { client.destroy() } catch (e) {}
+      return
+    }
+
     this._clients.add(client)
     this.logger.info('Electron 应用已连接')
 
     let buffer = Buffer.alloc(0)
 
-    client.on('data', (chunk) => {
+    const onData = (chunk) => {
+      if (buffer.length + chunk.length > MAX_BUFFER_LEN) {
+        this.logger.error('管道接收缓冲区超限，断开异常客户端')
+        buffer = Buffer.alloc(0)
+        try { client.destroy() } catch (e) {}
+        return
+      }
       buffer = Buffer.concat([buffer, chunk])
       this._processBuffer(client, buffer, (remaining) => {
         buffer = remaining
       })
-    })
+    }
 
-    client.on('close', () => {
+    const cleanupClient = () => {
+      client.removeListener('data', onData)
+      client.removeListener('close', onClose)
+      client.removeListener('error', onError)
       this._clients.delete(client)
+      buffer = Buffer.alloc(0)
+    }
+
+    const onClose = () => {
+      cleanupClient()
       this.logger.info('Electron 应用已断开')
-    })
+    }
 
-    client.on('error', (err) => {
-      this._clients.delete(client)
+    const onError = (err) => {
+      cleanupClient()
       this.logger.error('客户端错误: ' + err.message)
-    })
+    }
+
+    client.on('data', onData)
+    client.on('close', onClose)
+    client.on('error', onError)
   }
 
   /**
@@ -102,8 +152,18 @@ class PipeServer {
       const seq = buffer.readUInt32BE(6)
       const bodyLen = buffer.readUInt32BE(10)
 
+      if (bodyLen > MAX_BODY_LEN) {
+        this.logger.error(`管道消息体过大 (${bodyLen} bytes)，丢弃异常帧`)
+        setRemaining(Buffer.alloc(0))
+        this._sendResponse(client, seq, 2, { error: 'Payload too large' })
+        return
+      }
+
       const totalLen = 14 + bodyLen
-      if (buffer.length < totalLen) return
+      if (buffer.length < totalLen) {
+        setRemaining(buffer)
+        return
+      }
 
       const body = buffer.slice(14, totalLen)
       buffer = buffer.slice(totalLen)
@@ -118,10 +178,14 @@ class PipeServer {
    * 处理请求
    */
   _handleRequest(client, cmdId, seq, body) {
-    let bodyObj = {}
     try {
-      bodyObj = JSON.parse(body.toString('utf8'))
-    } catch (e) {}
+      if (body && body.length > 0) {
+        JSON.parse(body.toString('utf8'))
+      }
+    } catch (e) {
+      this._sendResponse(client, seq, 1, { error: 'Invalid JSON body' })
+      return
+    }
 
     switch (cmdId) {
       case CMD_GET_SIGNALING_STATUS:
@@ -154,6 +218,7 @@ class PipeServer {
    * 发送响应
    */
   _sendResponse(client, reqSeq, errCode, body) {
+    if (!client || client.destroyed || client.writable === false) return
     const bodyBuf = Buffer.from(JSON.stringify(body || {}), 'utf8')
     const packet = Buffer.alloc(16 + bodyBuf.length)
 
@@ -185,12 +250,13 @@ class PipeServer {
     const packet = Buffer.alloc(14 + body.length)
 
     packet.write('YCCM', 0, 4, 'ascii')
-    packet.writeUInt16BE(0x0061, 4)  // CMD_NOTIFY_WEBRTC_READY
+    packet.writeUInt16BE(CMD_NOTIFY_WEBRTC_READY, 4)
     packet.writeUInt32BE(++this._seq, 6)
     packet.writeUInt32BE(body.length, 10)
     body.copy(packet, 14)
 
     for (const client of this._clients) {
+      if (!client || client.destroyed || client.writable === false) continue
       try {
         client.write(packet)
       } catch (e) {

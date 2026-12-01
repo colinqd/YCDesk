@@ -27,5 +27,3 @@
 *.dll binary
 *.exe binary
 
-# LFS
-linux/ycdesk-linux-1.0.0/ycdesk-linux filter=lfs diff=lfs merge=lfs -text
