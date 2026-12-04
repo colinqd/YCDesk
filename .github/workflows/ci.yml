@@ -149,6 +149,10 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Build Android Web Bundle
         run: npm run build --workspace=android
+      - name: Sync Capacitor native project
+        run: |
+          cd android
+          npx cap sync android
       - name: Build Android Client APK
         run: |
           cd android/android
