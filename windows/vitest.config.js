@@ -24,8 +24,9 @@ export default defineConfig({
       'service/**/*.test.js'
     ],
     exclude: [
-      'node_modules/**',
-      'dist/**'
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/build/**'
     ],
     coverage: {
       provider: 'v8',
@@ -39,8 +40,9 @@ export default defineConfig({
       exclude: [
         '**/*.test.js',
         '**/__tests__/**',
-        'node_modules/**',
-        'dist/**'
+        '**/node_modules/**',
+        '**/dist/**',
+        '**/build/**'
       ]
     },
     testTimeout: 10000,
