@@ -24,12 +24,12 @@ describe('SignalingClient 初始化', () => {
       maxReconnectAttempts: 5,
       reconnectDelay: 2000,
       autoReconnect: false,
-      config: { authToken: 'test-token' }
+      authToken: 'test-token'
     })
     expect(client.maxReconnectAttempts).toBe(5)
     expect(client.reconnectDelay).toBe(2000)
     expect(client.autoReconnect).toBe(false)
-    expect(client.config.authToken).toBe('test-token')
+    expect(client.authToken).toBe('test-token')
   })
 
   it('初始状态: 未连接', () => {
@@ -58,9 +58,9 @@ describe('setConnectionMode', () => {
     expect(client.connectionMode).toBe('auto')
   })
 
-  it('切换为 websocket 模式', () => {
-    client.setConnectionMode('websocket')
-    expect(client.connectionMode).toBe('websocket')
+  it('拒绝原始 WebSocket 模式', () => {
+    expect(() => client.setConnectionMode('websocket')).toThrow('仅允许经过认证的 Socket.IO')
+    expect(client.connectionMode).toBe('auto')
   })
 
   it('切换为 socketio 模式', () => {
@@ -83,8 +83,7 @@ describe('getNegotiatedMode', () => {
   })
 
   it('未协商时返回 connectionMode', () => {
-    client.setConnectionMode('websocket')
-    expect(client.getNegotiatedMode()).toBe('websocket')
+    expect(client.getNegotiatedMode()).toBe('auto')
   })
 
   it('协商后返回协商模式', () => {
@@ -94,38 +93,6 @@ describe('getNegotiatedMode', () => {
 })
 
 // ==================== URL 构建 ====================
-
-describe('buildWsUrl', () => {
-  let client
-
-  beforeEach(() => {
-    client = new SignalingClient()
-  })
-
-  it('wss:// 开头保持不变', () => {
-    expect(client.buildWsUrl('wss://server.example.com')).toBe('wss://server.example.com')
-  })
-
-  it('ws:// 开头保持不变', () => {
-    expect(client.buildWsUrl('ws://192.168.1.1:3000')).toBe('ws://192.168.1.1:3000')
-  })
-
-  it('https:// 转为 wss://', () => {
-    expect(client.buildWsUrl('https://server.example.com')).toBe('wss://server.example.com')
-  })
-
-  it('http:// 转为 ws://', () => {
-    expect(client.buildWsUrl('http://192.168.1.1:3000')).toBe('ws://192.168.1.1:3000')
-  })
-
-  it('裸地址补 ws:// 前缀', () => {
-    expect(client.buildWsUrl('192.168.1.1:3000')).toBe('ws://192.168.1.1:3000')
-  })
-
-  it('去除首尾空格', () => {
-    expect(client.buildWsUrl('  ws://server.example.com  ')).toBe('ws://server.example.com')
-  })
-})
 
 describe('buildHttpUrl', () => {
   let client
@@ -162,18 +129,6 @@ describe('isConnected', () => {
 
   it('无 socket 时返回 null', () => {
     expect(client.isConnected()).toBeNull()
-  })
-
-  it('websocket 模式下 socket.readyState=OPEN 时返回 true', () => {
-    client.setConnectionMode('websocket')
-    client.socket = { readyState: WebSocket.OPEN }
-    expect(client.isConnected()).toBe(true)
-  })
-
-  it('websocket 模式下 socket.readyState=CLOSED 时返回 false', () => {
-    client.setConnectionMode('websocket')
-    client.socket = { readyState: WebSocket.CLOSED }
-    expect(client.isConnected()).toBe(false)
   })
 
   it('socketio 模式下 socket.connected=true 时返回 true', () => {
@@ -272,20 +227,14 @@ describe('disconnect', () => {
   it('断开时清除心跳和重连定时器', () => {
     client.heartbeatTimer = setTimeout(() => {}, 1000)
     client._reconnectTimer = setTimeout(() => {}, 1000)
-    client.connectionMode = 'websocket'
-    client.socket = { close: vi.fn() }
+    client.connectionMode = 'socketio'
+    client.socket = { disconnect: vi.fn() }
 
     client.disconnect()
 
-    // 定时器被清除
+    // 定时器被清除，Socket.IO 连接被关闭
     expect(client.heartbeatTimer).toBeNull()
     expect(client._reconnectTimer).toBeNull()
-  })
-
-  it('websocket 模式下关闭 socket', () => {
-    client.setConnectionMode('websocket')
-    client.socket = { close: vi.fn() }
-    client.disconnect()
     expect(client.socket).toBeNull()
   })
 })
@@ -301,8 +250,8 @@ describe('重连调度', () => {
       maxReconnectAttempts: 3,
       reconnectDelay: 1000
     })
-    client._reconnectServerUrl = 'ws://server:3000'
-    client._connectWebSocket = vi.fn()
+    client._reconnectServerUrl = 'https://server:3000'
+    client._connectSocketIO = vi.fn()
   })
 
   afterEach(() => {
@@ -322,7 +271,7 @@ describe('重连调度', () => {
     // 第 4 次不应执行
     client._scheduleReconnect()
     expect(client._reconnectAttempts).toBe(3)
-    expect(client._connectWebSocket).not.toHaveBeenCalled()
+    expect(client._connectSocketIO).not.toHaveBeenCalled()
   })
 
   it('重连延迟指数退避', () => {
@@ -347,5 +296,75 @@ describe('重连调度', () => {
     expect(event.attempt).toBe(1)
     expect(event.maxAttempts).toBe(3)
     expect(event.delay).toBeGreaterThan(0)
+  })
+})
+
+
+describe('认证与安全传输', () => {
+  afterEach(() => {
+    delete global.io
+  })
+
+  it('不再接受 config.token 或 config.authToken 旧凭据别名', () => {
+    const client = new SignalingClient({ config: { token: 'legacy-token', authToken: 'legacy-auth-token' } })
+    expect(client.authToken).not.toBe('legacy-token')
+    expect(client.authToken).not.toBe('legacy-auth-token')
+  })
+
+  it('setAuthToken 按 UTF-8 字节数校验最小长度', () => {
+    const client = new SignalingClient()
+    expect(() => client.setAuthToken('short')).toThrow('至少需要 32 字节')
+    expect(() => client.setAuthToken('令牌令牌令牌令牌令牌令牌')).not.toThrow()
+  })
+
+  it('缺少认证令牌时不创建 Socket.IO 连接', () => {
+    const onError = vi.fn()
+    global.io = vi.fn()
+    const client = new SignalingClient({ onError })
+    client._connectSocketIO('https://signal.example.test')
+    expect(global.io).not.toHaveBeenCalled()
+    expect(onError).toHaveBeenCalledTimes(1)
+  })
+
+  it('使用统一的 Socket.IO auth.token 字段传递认证令牌', () => {
+    const token = 'a'.repeat(32)
+    const socket = { on: vi.fn(), disconnect: vi.fn(), removeAllListeners: vi.fn(), emit: vi.fn() }
+    global.io = vi.fn(() => socket)
+    const client = new SignalingClient({ authToken: token })
+    client._connectSocketIO('https://signal.example.test')
+    expect(global.io).toHaveBeenCalledWith('https://signal.example.test', expect.objectContaining({
+      auth: { token },
+      reconnection: true
+    }))
+  })
+
+  it('Socket.IO 初始化异常时失败关闭，不执行协议降级', () => {
+    const onError = vi.fn()
+    global.io = vi.fn(() => { throw new Error('socket initialization failed') })
+    const client = new SignalingClient({ authToken: 'a'.repeat(32), onError })
+    client._autoDetecting = true
+    client._autoTimer = setTimeout(() => {}, 10000)
+    client._connectSocketIO('https://signal.example.test')
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(client.connectionMode).toBe('auto')
+    expect(client.negotiatedMode).toBeNull()
+    expect(client._autoTimer).toBeNull()
+  })
+
+  it('认证拒绝时关闭 Socket.IO 并且不安排重连', () => {
+    const handlers = {}
+    const socket = {
+      on: vi.fn((event, callback) => { handlers[event] = callback }),
+      disconnect: vi.fn(),
+      removeAllListeners: vi.fn(),
+      emit: vi.fn()
+    }
+    global.io = vi.fn(() => socket)
+    const client = new SignalingClient({ authToken: 'a'.repeat(32), onError: vi.fn() })
+    client._scheduleReconnect = vi.fn()
+    client._connectSocketIO('https://signal.example.test')
+    handlers.connect_error(Object.assign(new Error('认证失败: token无效'), { data: { code: 'AUTH_REQUIRED' } }))
+    expect(socket.disconnect).toHaveBeenCalled()
+    expect(client._scheduleReconnect).not.toHaveBeenCalled()
   })
 })
