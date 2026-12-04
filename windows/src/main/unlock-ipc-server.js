@@ -88,6 +88,7 @@ class UnlockIpcServer {
       fs.writeFileSync(credTmpFile, credBuffer, { flag: 'wx', mode: 0o600 })
       if (fs.existsSync(credFile)) fs.unlinkSync(credFile)
       fs.renameSync(credTmpFile, credFile)
+      if (fs.existsSync(flagFile)) fs.unlinkSync(flagFile)
       fs.writeFileSync(flagFile, Date.now().toString(), { mode: 0o600 })
       logger.info('[UnlockIpcServer] 已写入受 ACL 保护的短时解锁凭据')
       return true
