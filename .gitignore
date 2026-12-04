@@ -15,7 +15,6 @@ server-gui-build/
 
 # Gradle caches and build output
 **/.gradle/
-**/build/
 
 # IDE
 .vscode/
@@ -66,6 +65,7 @@ server-gui/dist/
 
 # Android local configuration
 android/android/app/build/
+android-server/app/build/
 android/android/local.properties
 android-server/local.properties
 
