@@ -152,10 +152,12 @@ jobs:
       - name: Build Android Client APK
         run: |
           cd android/android
+          chmod +x gradlew
           ./gradlew assembleDebug
       - name: Build Android Server APK
         run: |
           cd android-server
+          chmod +x gradlew
           ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
