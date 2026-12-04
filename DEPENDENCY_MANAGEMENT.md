@@ -34,9 +34,9 @@ Run these from the repository root after `npm ci`:
 
 ```sh
 npm run lint -- --max-warnings 0
-npm run test --workspace=windows -- --reporter verbose
-npm run test --workspace=windows -- --config vitest.integration.config.js --reporter verbose
-npm run test --workspace=linux -- --reporter verbose
+npm run test --workspace=windows
+npm run test:integration --workspace=windows
+npm run test --workspace=linux
 npm run test --workspace=android
 npm run test --workspace=server
 ```
