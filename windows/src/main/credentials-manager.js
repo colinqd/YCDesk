@@ -67,8 +67,8 @@ class CredentialsManager {
       const accepted = unlockIpcServer.setCredentials(username, password)
       if (!accepted) return { success: false, message: '安全凭据通道不可用，已拒绝自动解锁' }
       return { success: true, message: 'Credential Provider 解锁已触发' }
-    } catch (error) {
-      logger.error('[CredentialsManager] 设置凭据失败:', error)
+    } catch {
+      logger.error('[CredentialsManager] 设置凭据失败')
       return { success: false, message: '设置凭据失败' }
     }
   }
@@ -105,7 +105,7 @@ class CredentialsManager {
         logger.info('[CredentialsManager] 密码加密成功')
       } catch (encryptError) {
         logger.error('[CredentialsManager] 密码加密失败')
-        return { success: false, message: '密码加密失败: ' + encryptError.message }
+        return { success: false, message: '密码加密失败' }
       }
 
       const credentials = {
