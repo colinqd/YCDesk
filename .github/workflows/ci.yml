@@ -47,7 +47,7 @@ jobs:
       - name: Install root npm workspace
         run: npm ci --no-audit --no-fund
       - name: Run Linux tests
-        run: npm run test --workspace=linux -- --reporter verbose
+        run: npm run test --workspace=linux
 
   test-windows:
     name: Test (Windows)
@@ -62,12 +62,10 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install root npm workspace
         run: npm ci --no-audit --no-fund
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - name: Run Windows unit tests
-        run: npm run test --workspace=windows -- --reporter verbose
+        run: npm run test --workspace=windows
       - name: Run Windows integration tests
-        run: npm run test --workspace=windows -- --config vitest.integration.config.js --reporter verbose
+        run: npm run test:integration --workspace=windows
 
   test-server:
     name: Test (Server)
