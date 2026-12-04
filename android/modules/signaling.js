@@ -83,11 +83,8 @@ function setConnectionMode(mode) {
 
 function startWsHeartbeat() {
   stopWsHeartbeat()
-  s.wsHeartbeatInterval = setInterval(() => {
-    if (s.socket && s.socket.readyState === WebSocket.OPEN) {
-      s.socket.send(JSON.stringify({ type: 'ping' }))
-    }
-  }, 5000)
+  const log = typeof window.log === 'function' ? window.log : console.log
+  log('原始 WebSocket 心跳已禁用；信令心跳由经过认证的 Socket.IO 连接管理')
 }
 
 function stopWsHeartbeat() {
