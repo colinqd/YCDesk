@@ -219,7 +219,10 @@ describe('Phase 4 稳定性、模块拆分与多端同步测试', () => {
 
     it('应支持局部 Socket 启动、处理合法协议并拒绝超大帧后干净关闭', async () => {
       const sockDir = makeTempDir('ycdesk-pipe-')
-      const sockPath = path.join(sockDir, 'control.sock')
+      // Windows requires a named-pipe endpoint; Unix-like systems use a filesystem socket.
+      const sockPath = process.platform === 'win32'
+        ? `\\\\.\\pipe\\YCDeskTest-${process.pid}-${Date.now()}`
+        : path.join(sockDir, 'control.sock')
       const server = new PipeServer({
         pipePath: sockPath,
         logger: { info: () => {}, warn: () => {}, error: () => {} }
