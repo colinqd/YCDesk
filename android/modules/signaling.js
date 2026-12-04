@@ -2,7 +2,7 @@ import s from './state.js'
 import { io } from 'socket.io-client'
 import { Capacitor } from '@capacitor/core'
 import '../shared/config.js'
-import { TCPSocket } from './plugins.js'
+import { TCPSocket, SignalingCredentials } from './plugins.js'
 
 async function sendDirectMessage(clientId, message) {
   try {
@@ -180,6 +180,44 @@ function handleWsMessage(data) {
   }
 }
 
+async function loadSignalingToken(serverUrl, role) {
+  const log = typeof window.log === 'function' ? window.log : console.log
+  const serverKey = new URL(buildHttpUrl(serverUrl)).origin
+  const activeInput = document.getElementById(
+    role === 'controlled' ? 'controlledSignalingAuthToken' : 'signalingAuthToken'
+  )
+  const enteredToken = activeInput ? activeInput.value.trim() : ''
+
+  if (enteredToken) {
+    const byteLength = new TextEncoder().encode(enteredToken).length
+    if (byteLength < 32) {
+      throw new Error('信令认证令牌至少需要 32 字节')
+    }
+    await SignalingCredentials.saveToken({ serverKey, token: enteredToken })
+    if (activeInput) activeInput.value = ''
+    log('信令认证令牌已通过 Android Keystore 加密保存')
+  }
+
+  const stored = await SignalingCredentials.getToken({ serverKey })
+  const token = stored && typeof stored.token === 'string' ? stored.token : ''
+  if (!token || new TextEncoder().encode(token).length < 32) {
+    throw new Error('未找到该信令服务器的有效认证令牌，请在令牌输入框中输入至少 32 字节的令牌')
+  }
+  return token
+}
+
+async function loadRuntimeIceConfig(serverUrl, token) {
+  const endpoint = new URL('/api/ice-config', buildHttpUrl(serverUrl)).toString()
+  const response = await fetch(endpoint, {
+    headers: { Authorization: 'Bearer ' + token },
+    cache: 'no-store'
+  })
+  if (response.status === 401) throw new Error('ICE 配置认证失败')
+  if (!response.ok) return null
+  const config = await response.json()
+  return config && Array.isArray(config.iceServers) ? config : null
+}
+
 async function connectToServer(serverUrl, role) {
   const log = typeof window.log === 'function' ? window.log : console.log
   log('连接方式: 自动检测')
@@ -196,6 +234,36 @@ async function connectToServer(serverUrl, role) {
     log('自动修正服务器地址: ' + originalUrl + ' -> ' + serverUrl)
   }
   
+  let authToken
+  try {
+    authToken = await loadSignalingToken(serverUrl, role)
+  } catch (error) {
+    log('信令认证配置失败: ' + error.message)
+    if (typeof window.updateServerStatus === 'function') window.updateServerStatus('认证配置失败', 'error')
+    if (typeof window.showToast === 'function') window.showToast(error.message)
+    s.connectionStatus = s.CONNECTION_STATUS.ERROR
+    return
+  }
+  s.signalingAuthToken = authToken
+  try {
+    s.runtimeIceConfig = await loadRuntimeIceConfig(serverUrl, authToken)
+    if (s.runtimeIceConfig?.turnAvailable) {
+      log('已加载服务器下发的短期 TURN 凭据')
+    } else {
+      log('当前信令服务器未配置 TURN 中继，使用 STUN/P2P 连接')
+    }
+  } catch (iceError) {
+    if (/认证失败/.test(iceError.message || '')) {
+      log('ICE 配置认证失败: ' + iceError.message)
+      if (typeof window.updateServerStatus === 'function') window.updateServerStatus('认证失败', 'error')
+      if (typeof window.showToast === 'function') window.showToast('ICE 配置认证失败，请检查认证令牌')
+      s.connectionStatus = s.CONNECTION_STATUS.ERROR
+      return
+    }
+    s.runtimeIceConfig = null
+    log('获取 ICE 配置失败，回退到本地 STUN: ' + (iceError.message || 'network error'))
+  }
+
   const hostname = extractHostname(serverUrl)
   log('提取主机名: ' + hostname)
   
@@ -222,12 +290,14 @@ function _connectAuto(serverUrl) {
   s._autoTimer = setTimeout(() => {
     if (!s._autoSettled) {
       s._autoSettled = true
+      s._autoTimer = null
       _cleanupSocketIO()
-      log('Socket.IO 超时，切换到原始 WebSocket')
-      s.connectionMode = 'websocket'
-      _connectWebSocket(serverUrl)
+      log('Socket.IO 连接超时；为避免绕过认证，不降级到原始 WebSocket')
+      if (typeof window.updateServerStatus === 'function') window.updateServerStatus('连接超时', 'error')
+      if (typeof window.showToast === 'function') window.showToast('信令连接超时，请检查服务器地址和 TLS 配置')
+      s.connectionStatus = s.CONNECTION_STATUS.ERROR
     }
-  }, 2500)
+  }, 12000)
 
   s.connectionMode = 'socketio'
   _connectSocketIO(serverUrl)
@@ -245,58 +315,10 @@ function _cleanupSocketIO() {
 
 function _connectWebSocket(serverUrl) {
   const log = typeof window.log === 'function' ? window.log : console.log
-  const wsUrl = buildWsUrl(serverUrl)
-  log('最终WebSocket地址: ' + wsUrl)
-  log('连接信令服务器: ' + wsUrl)
-  if (typeof window.updateServerStatus === 'function') window.updateServerStatus('连接中...', 'connecting')
-  s.connectionStatus = s.CONNECTION_STATUS.CONNECTING
-  
-  try {
-    if (s.socket) {
-      s.socket.close()
-    }
-    
-    s.socket = new WebSocket(wsUrl)
-
-    s.socket.onopen = () => {
-      log('✓ 已连接到信令服务器')
-      log('正在注册设备 ID: ' + s.myDeviceId)
-      wsSend('register', { deviceId: s.myDeviceId })
-      if (typeof window.updateServerStatus === 'function') window.updateServerStatus('已连接 (WebSocket)', 'connected')
-      s.connectionStatus = s.CONNECTION_STATUS.CONNECTED
-      s.reconnectAttempts = 0
-      if (typeof window.showToast === 'function') window.showToast('已连接到信令服务器')
-      startWsHeartbeat()
-    }
-
-    s.socket.onclose = (event) => {
-      log('与信令服务器断开连接, code: ' + event.code)
-      stopWsHeartbeat()
-      if (typeof window.updateServerStatus === 'function') window.updateServerStatus('已断开', 'disconnected')
-      s.connectionStatus = s.CONNECTION_STATUS.DISCONNECTED
-    }
-
-    s.socket.onerror = (error) => {
-      log('✗ 连接错误')
-      if (typeof window.updateServerStatus === 'function') window.updateServerStatus('连接失败', 'error')
-      s.connectionStatus = s.CONNECTION_STATUS.ERROR
-      if (typeof window.showToast === 'function') window.showToast('连接服务器失败')
-    }
-
-    s.socket.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data)
-        handleWsMessage(data)
-      } catch (e) {
-        log('解析消息失败: ' + e.message)
-      }
-    }
-  } catch (error) {
-    log('✗ 连接初始化错误: ' + error.message)
-    if (typeof window.showToast === 'function') window.showToast('连接失败')
-    if (typeof window.updateServerStatus === 'function') window.updateServerStatus('连接失败', 'error')
-    s.connectionStatus = s.CONNECTION_STATUS.ERROR
-  }
+  log('原始 WebSocket 不支持本客户端的安全令牌握手，已拒绝连接；请使用 Socket.IO')
+  if (typeof window.updateServerStatus === 'function') window.updateServerStatus('安全传输不可用', 'error')
+  if (typeof window.showToast === 'function') window.showToast('当前服务器要求安全认证，不能使用原始 WebSocket')
+  s.connectionStatus = s.CONNECTION_STATUS.ERROR
 }
 
 function _connectSocketIO(serverUrl) {
@@ -312,7 +334,11 @@ function _connectSocketIO(serverUrl) {
       s.socket.disconnect()
     }
     
+    if (!s.signalingAuthToken || new TextEncoder().encode(s.signalingAuthToken).length < 32) {
+      throw new Error('未配置有效的信令认证令牌')
+    }
     s.socket = io(httpUrl, {
+      auth: { token: s.signalingAuthToken },
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: s.MAX_RECONNECT_ATTEMPTS,
@@ -344,20 +370,20 @@ function _connectSocketIO(serverUrl) {
     })
 
     s.socket.on('connect_error', (error) => {
-      if (s._autoTimer && !s._autoSettled) {
-        s._autoSettled = true
-        clearTimeout(s._autoTimer)
+      const authRejected = error?.data?.code === 'AUTH_REQUIRED' || /认证失败|token无效|AUTH_REQUIRED/i.test(error?.message || '')
+      if (authRejected) {
+        if (s._autoTimer) clearTimeout(s._autoTimer)
         s._autoTimer = null
+        s._autoSettled = true
         _cleanupSocketIO()
-        log('Socket.IO 连接失败，切换到原始 WebSocket')
-        s.connectionMode = 'websocket'
-        _connectWebSocket(s._autoServerUrl)
+        log('信令认证失败，已停止连接与协议降级')
+        if (typeof window.updateServerStatus === 'function') window.updateServerStatus('认证失败', 'error')
+        s.connectionStatus = s.CONNECTION_STATUS.ERROR
+        if (typeof window.showToast === 'function') window.showToast('信令认证失败，请检查令牌')
         return
       }
-      log('✗ 连接错误: ' + (error.message || error))
-      if (typeof window.updateServerStatus === 'function') window.updateServerStatus('连接失败', 'error')
-      s.connectionStatus = s.CONNECTION_STATUS.ERROR
-      if (typeof window.showToast === 'function') window.showToast('连接服务器失败')
+      log('Socket.IO 连接错误，保留受限重连；不会降级到原始 WebSocket: ' + (error.message || error))
+      if (typeof window.updateServerStatus === 'function') window.updateServerStatus('连接中...', 'connecting')
     })
 
     s.socket.on('registered', (data) => {

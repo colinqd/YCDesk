@@ -86,6 +86,7 @@ function startServerInternal(options) {
       port: options.port || 3000,
       cert: options.certPath || null,
       key: options.keyPath || null,
+      authToken: options.authToken || process.env.YC_DESK_AUTH_TOKEN || null,
       noHttps: !options.useHttps,
       onLog: (msg, type) => log(msg, type)
     }

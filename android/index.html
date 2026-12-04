@@ -1576,7 +1576,11 @@
             </details>
             <div class="input-group">
               <label>信令服务器地址</label>
-              <input type="text" id="serverUrl" placeholder="如:192.168.1.100:3000" value="10.0.2.2:3000" style="width: 100%;">
+              <input type="text" id="serverUrl" placeholder="https://信令服务器域名:端口（本地测试可用 ws://）" value="10.0.2.2:3000" style="width: 100%;">
+              <input type="password" id="signalingAuthToken" autocomplete="new-password"
+                placeholder="信令认证令牌（首次连接输入，至少 32 字节）"
+                style="width: 100%; margin-top: 6px;">
+              <small style="display:block;color:#718096;font-size:11px;margin-top:4px;">公网连接必须使用 HTTPS/WSS。令牌通过 Android Keystore 加密保存；留空则使用该服务器已保存的令牌。</small>
             </div>
             <div class="btn-group" style="margin-top:6px;">
               <button class="btn btn-secondary" onclick="manualConnectToServer()" style="padding:10px;font-size:13px;">连接</button>
@@ -1685,7 +1689,11 @@
             </div>
             <div class="input-group">
               <label>信令服务器地址</label>
-              <input type="text" id="controlledServerUrl" placeholder="如:192.168.1.100:3000" value="10.0.2.2:3000" style="width: 100%;">
+              <input type="text" id="controlledServerUrl" placeholder="https://信令服务器域名:端口（本地测试可用 ws://）" value="10.0.2.2:3000" style="width: 100%;">
+              <input type="password" id="controlledSignalingAuthToken" autocomplete="new-password"
+                placeholder="信令认证令牌（首次连接输入，至少 32 字节）"
+                style="width: 100%; margin-top: 6px;">
+              <small style="display:block;color:#718096;font-size:11px;margin-top:4px;">公网连接必须使用 HTTPS/WSS。令牌通过 Android Keystore 加密保存；留空则使用该服务器已保存的令牌。</small>
             </div>
             <div class="btn-group" style="margin-top: 6px;">
               <button class="btn btn-secondary" onclick="controlledConnectToServer()" style="padding:10px;font-size:13px;">连接</button>

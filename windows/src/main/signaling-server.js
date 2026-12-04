@@ -13,6 +13,7 @@ class SignalingServer {
     this.isConnected = false;
     this.deviceId = null;
     this.logger = null;
+    this.authToken = process.env.YC_DESK_AUTH_TOKEN || null;
     this.callbacks = {
       onIncomingConnection: null,
       onConnectionResult: null,
@@ -22,9 +23,10 @@ class SignalingServer {
     };
   }
 
-  init(deviceId, logger) {
+  init(deviceId, logger, authToken = process.env.YC_DESK_AUTH_TOKEN) {
     this.deviceId = deviceId;
     this.logger = logger;
+    this.authToken = authToken || null;
   }
 
   updateDeviceId(newDeviceId) {
@@ -46,6 +48,9 @@ class SignalingServer {
     if (typeof serverUrl !== 'string' || !serverUrl.trim()) {
       return { success: false, error: '无效的信令服务器地址' };
     }
+    if (!this.authToken || Buffer.byteLength(String(this.authToken), 'utf8') < 32) {
+      return { success: false, error: '未配置有效的 YC_DESK_AUTH_TOKEN（至少 32 字节）' };
+    }
     if (this.socket && this.socket.connected) {
       this._log('info', '已经连接到信令服务器');
       return { success: true, message: '已连接' };
@@ -62,6 +67,7 @@ class SignalingServer {
       this._log('info', '正在连接信令服务器:', serverUrl);
 
       this.socket = getIo()(serverUrl.trim(), {
+        auth: { token: this.authToken },
         transports: ['websocket', 'polling'],
         reconnection: true,
         reconnectionAttempts: 10,

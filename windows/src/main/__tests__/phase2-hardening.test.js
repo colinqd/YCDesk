@@ -8,6 +8,7 @@ import Module from 'module'
 import { EventEmitter } from 'events'
 
 const ioClient = require('socket.io-client')
+const VALID_SIGNALING_TOKEN = '0123456789abcdef0123456789abcdef'
 
 function withTempMocks(mocks, fn) {
   const originalLoad = Module._load
@@ -68,7 +69,7 @@ describe('Phase 2 核心链路加固与架构收敛验证', () => {
         const s = ioClient(`http://127.0.0.1:${port}`, {
           transports: ['websocket'],
           reconnection: false,
-          auth: queryOrAuth.auth,
+          auth: queryOrAuth.auth || { token: VALID_SIGNALING_TOKEN },
           query: queryOrAuth.query
         })
         sockets.push(s)
@@ -79,18 +80,18 @@ describe('Phase 2 核心链路加固与架构收敛验证', () => {
 
     it('_isValidToken 应安全比较 UTF-8 令牌（拒绝不同长度与非法类型）', () => {
       const SignalingServer = require('../../../../server-gui/server/server-module')
-      const srv = new SignalingServer({ port: 0, noHttps: true, authToken: 'secret-中文-token', onLog: () => {} })
+      const srv = new SignalingServer({ port: 0, noHttps: true, authToken: '密钥-'.repeat(8), onLog: () => {} })
 
-      expect(srv._isValidToken('secret-中文-token')).toBe(true)
-      expect(srv._isValidToken('secret-中文-toke')).toBe(false)
-      expect(srv._isValidToken('secret-aa-token')).toBe(false)
+      expect(srv._isValidToken('密钥-'.repeat(8))).toBe(true)
+      expect(srv._isValidToken('密钥-'.repeat(7) + '密')).toBe(false)
+      expect(srv._isValidToken('密钥-'.repeat(7) + '错')).toBe(false)
       expect(srv._isValidToken(null)).toBe(false)
       expect(srv._isValidToken(12345)).toBe(false)
     })
 
     it('HTTP 响应应禁用 x-powered-by 且默认不返回通配符 CORS 头', async () => {
       const SignalingServer = require('../../../../server-gui/server/server-module')
-      server = new SignalingServer({ port: 0, noHttps: true, onLog: () => {} })
+      server = new SignalingServer({ port: 0, noHttps: true, authToken: VALID_SIGNALING_TOKEN, onLog: () => {} })
       expect(server.start()).toBe(true)
       await new Promise((r) => server.server.once('listening', r))
       port = server.server.address().port
@@ -110,7 +111,7 @@ describe('Phase 2 核心链路加固与架构收敛验证', () => {
 
     it('应兼容字符串注册、拦截重复设备抢注、未注册请求与跨会话信令转发', async () => {
       const SignalingServer = require('../../../../server-gui/server/server-module')
-      server = new SignalingServer({ port: 0, noHttps: true, onLog: () => {} })
+      server = new SignalingServer({ port: 0, noHttps: true, authToken: VALID_SIGNALING_TOKEN, onLog: () => {} })
       expect(server.start()).toBe(true)
       await new Promise((r) => server.server.once('listening', r))
       port = server.server.address().port

@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(InputExecutorPlugin.class);
         registerPlugin(FloatingMousePlugin.class);
         registerPlugin(ScreenCapturePlugin.class);
+        registerPlugin(SignalingCredentialsPlugin.class);
         super.onCreate(savedInstanceState);
 
         // 配置 WebView 允许混合内容

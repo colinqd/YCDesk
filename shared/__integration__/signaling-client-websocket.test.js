@@ -124,7 +124,7 @@ describe('SignalingClient WebSocket 集成', () => {
       onReconnecting,
       autoReconnect: true,
       maxReconnectAttempts: 10,
-      reconnectDelay: 50,
+      reconnectDelay: 500,
     })
     client.setDeviceId('RECON')
     client.setConnectionMode('websocket')
@@ -133,7 +133,7 @@ describe('SignalingClient WebSocket 集成', () => {
 
     // 关闭服务器
     await reconnectServer.stop()
-    await delay(200)
+    await delay(50)
 
     // 验证连接已断开
     expect(client.isConnected()).toBeFalsy()
@@ -146,6 +146,9 @@ describe('SignalingClient WebSocket 集成', () => {
     await eventually(() => client.isConnected(), { timeout: 10000 })
     expect(client.isConnected()).toBeTruthy()
 
+    // Stop the reconnecting client before shutting down the replacement server.
+    // Otherwise its close handler schedules another retry while the test is cleaning up.
+    client.disconnect()
     await newServer.stop()
     server = newServer
     serverUrl = reconnectUrl

@@ -19,6 +19,7 @@ class SignalingClient {
     this.onError = options.onError || null
 
     this.config = options.config || {}
+    this.authToken = options.authToken || this.config.authToken || this.config.token || (typeof process !== 'undefined' ? process.env?.YC_DESK_AUTH_TOKEN : null) || null
 
     this.heartbeatTimer = null
     this.maxReconnectAttempts = options.maxReconnectAttempts || 10
@@ -38,6 +39,15 @@ class SignalingClient {
 
   setDeviceId(deviceId) {
     this.myDeviceId = deviceId
+  }
+
+  setAuthToken(token) {
+    const value = typeof token === 'string' ? token : ''
+    const byteLength = typeof TextEncoder !== 'undefined'
+      ? new TextEncoder().encode(value).length
+      : (typeof Buffer !== 'undefined' ? Buffer.byteLength(value, 'utf8') : value.length)
+    if (byteLength < 32) throw new Error('信令认证令牌至少需要 32 字节')
+    this.authToken = value
   }
 
   setConnectionMode(mode) {
@@ -97,12 +107,11 @@ class SignalingClient {
         this._autoSettled = true
         this._autoDetecting = false
         this._cleanupSocketIO()
-        this.logFn('Socket.IO 超时，切换到原始 WebSocket')
-        this.connectionMode = 'websocket'
-        this.negotiatedMode = 'websocket'
-        this._connectWebSocket(serverUrl)
+        this._autoDetecting = false
+        this.logFn('Socket.IO 连接超时，停止自动降级；请检查信令地址和认证配置', 'error')
+        if (typeof this.onError === 'function') this.onError(new Error('Socket.IO 连接超时'))
       }
-    }, 2500)
+    }, 12000)
 
     this._connectSocketIO(serverUrl)
   }
@@ -205,7 +214,20 @@ class SignalingClient {
         this.socket.disconnect()
       }
 
-      const authToken = this.config?.authToken || this.config?.token || null
+      const authToken = this.authToken
+      const tokenBytes = typeof TextEncoder !== 'undefined'
+        ? new TextEncoder().encode(String(authToken || '')).length
+        : (typeof Buffer !== 'undefined' ? Buffer.byteLength(String(authToken || ''), 'utf8') : String(authToken || '').length)
+      if (!authToken || tokenBytes < 32) {
+        const error = new Error('未配置有效的信令认证令牌（至少 32 字节）')
+        this.logFn(error.message, 'error')
+        if (this._autoTimer) clearTimeout(this._autoTimer)
+        this._autoTimer = null
+        this._autoSettled = true
+        this._autoDetecting = false
+        if (typeof this.onError === 'function') this.onError(error)
+        return
+      }
 
       this.socket = io(httpUrl, {
         auth: authToken ? { token: authToken } : {},
@@ -246,19 +268,20 @@ class SignalingClient {
       })
 
       this.socket.on('connect_error', (error) => {
-        if (this._autoTimer && !this._autoSettled) {
+        const authRejected = error?.data?.code === 'AUTH_REQUIRED' || /认证失败|token无效|AUTH_REQUIRED/i.test(error?.message || '')
+        if (authRejected) {
           this._autoSettled = true
-          clearTimeout(this._autoTimer)
+          this._autoDetecting = false
+          if (this._autoTimer) clearTimeout(this._autoTimer)
           this._autoTimer = null
           this._cleanupSocketIO()
-          this.logFn('Socket.IO 连接失败 (' + (error.message || 'unknown') + ')，切换到原始 WebSocket')
-          this.connectionMode = 'websocket'
-          this.negotiatedMode = 'websocket'
-          this._connectWebSocket(this._autoServerUrl)
+          this.logFn('信令认证失败，已停止连接与协议降级', 'error')
+          if (typeof this.onError === 'function') this.onError(error)
           return
         }
-        this.logFn('✗ 连接错误: ' + (error.message || error))
-        if (typeof this.onError === 'function') this.onError(error)
+        // Preserve Socket.IO's bounded reconnect attempts for transient network/TLS errors.
+        this.logFn('Socket.IO 连接错误，保留受限重连；不会降级到原始 WebSocket: ' + (error.message || error), 'warning')
+        if (!this._autoTimer && typeof this.onError === 'function') this.onError(error)
       })
 
       this.socket.on('registered', (data) => {

@@ -42,6 +42,8 @@ const listenerRegistry = new Map()
 
 contextBridge.exposeInMainWorld('electronAPI', {
   getDeviceId: () => ipcRenderer.invoke('get-device-id'),
+  getSignalingAuthToken: () => ipcRenderer.invoke('get-signaling-auth-token'),
+  resetRemoteInputState: () => ipcRenderer.invoke('reset-remote-input-state'),
   setDeviceId: (id) => ipcRenderer.invoke('set-device-id', id),
   resetDeviceId: () => ipcRenderer.invoke('reset-device-id'),
   validateDeviceId: (id) => ipcRenderer.invoke('validate-device-id', id),

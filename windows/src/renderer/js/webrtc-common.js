@@ -12,11 +12,15 @@ function webrtcDiagLog(message) {
 }
 
 function getIceConfig() {
+  if (window.CONFIG && typeof window.CONFIG.getIceConfig === 'function') {
+    return window.CONFIG.getIceConfig()
+  }
   return {
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' }
-    ]
+    ],
+    iceTransportPolicy: 'all'
   }
 }
 

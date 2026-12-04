@@ -1,4 +1,4 @@
-let selectedMode = 'http'
+let selectedMode = 'https'
 let isServerRunning = false
 
 const statusDot = document.getElementById('statusDot')
@@ -12,6 +12,7 @@ const certConfig = document.getElementById('certConfig')
 const certPathInput = document.getElementById('certPath')
 const keyPathInput = document.getElementById('keyPath')
 const portInput = document.getElementById('port')
+const authTokenInput = document.getElementById('authToken')
 
 function log(message, type = 'info') {
   const entry = document.createElement('div')
@@ -73,7 +74,15 @@ async function selectKeyFile() {
 }
 
 async function startServer() {
+  const authToken = authTokenInput.value.trim()
+  if (new TextEncoder().encode(authToken).length < 32) {
+    log('启动失败：认证令牌至少需要 32 字节', 'error')
+    authTokenInput.focus()
+    return
+  }
+
   const options = {
+    authToken,
     useHttps: selectedMode === 'https',
     port: parseInt(portInput.value) || 3000,
     certPath: certPathInput.value,
