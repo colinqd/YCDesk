@@ -301,7 +301,7 @@ function _cleanupSocketIO() {
   s.socket = null
 }
 
-function _connectWebSocket(serverUrl) {
+function _connectWebSocket() {
   const log = typeof window.log === 'function' ? window.log : console.log
   log('原始 WebSocket 不支持本客户端的安全令牌握手，已拒绝连接；请使用 Socket.IO')
   if (typeof window.updateServerStatus === 'function') window.updateServerStatus('安全传输不可用', 'error')
