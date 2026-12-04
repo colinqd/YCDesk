@@ -27,7 +27,6 @@ class SignalingClient {
 
     this._autoSettled = false
     this._autoTimer = null
-    this._autoServerUrl = ''
     this._registerTimer = null
 
     this._reconnectAttempts = 0
@@ -88,7 +87,6 @@ class SignalingClient {
   _connectAuto(serverUrl) {
     this.logFn('自动检测服务器协议...')
     this._autoSettled = false
-    this._autoServerUrl = serverUrl
     this._autoDetecting = true
 
     this._autoTimer = setTimeout(() => {
