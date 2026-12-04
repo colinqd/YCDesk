@@ -7,17 +7,23 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  # === Consistency & Lint ===
   lint:
     name: Lint & Sync Check
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - run: npm ci
+          node-version: '22.16.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root npm workspace
+        run: npm ci --no-audit --no-fund
       - name: Check shared module parity
         run: node windows/sync-shared.js --check
       - name: Check server-module parity
@@ -25,103 +31,104 @@ jobs:
       - name: Check workspace versions
         run: node scripts/sync-version.js --check
       - name: Run ESLint
-        run: npx eslint . --ext .js --max-warnings 0
+        run: npm run lint -- --max-warnings 0
 
-  # === Test (Ubuntu) ===
   test-linux:
     name: Test (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - name: Install Linux dependencies
-        run: |
-          cd linux && npm ci
-      - name: Run tests
-        run: |
-          cd linux && npx vitest run --reporter verbose
+          node-version: '22.16.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root npm workspace
+        run: npm ci --no-audit --no-fund
+      - name: Run Linux tests
+        run: npm run test --workspace=linux
 
-  # === Test (Windows) ===
   test-windows:
     name: Test (Windows)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - name: Install Windows dependencies
-        run: |
-          cd windows && npm ci
-      - name: Run unit tests
-        run: |
-          cd windows && npx vitest run --reporter verbose
-      - name: Run integration tests
-        run: |
-          cd windows && npx vitest run --config vitest.integration.config.js --reporter verbose
+          node-version: '22.16.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root npm workspace
+        run: npm ci --no-audit --no-fund
+      - name: Run Windows unit tests
+        run: npm run test --workspace=windows
+      - name: Run Windows integration tests
+        run: npm run test:integration --workspace=windows
 
-  # === Test (Signaling Server) ===
   test-server:
     name: Test (Server)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - name: Install Server dependencies
-        run: |
-          cd server && npm ci
-      - name: Run server tests
-        run: |
-          cd server && npm test
+          node-version: '22.16.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root npm workspace
+        run: npm ci --no-audit --no-fund
+      - name: Run signaling server tests
+        run: npm run test --workspace=server
 
-  # === Build Windows (main only) ===
+  android-test:
+    name: Verify & Build Web Bundle (Android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root npm workspace
+        run: npm ci --no-audit --no-fund
+      - name: Run Android unit tests
+        run: npm run test --workspace=android
+      - name: Build Android Web Bundle
+        run: npm run build --workspace=android
+
   build-windows:
     name: Build Windows
     runs-on: windows-latest
     if: github.ref == 'refs/heads/main'
     needs: [lint, test-windows]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - name: Build
-        run: |
-          cd windows && npm ci && npm run build:portable
+          node-version: '22.16.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root npm workspace
+        run: npm ci --no-audit --no-fund
+      - name: Build Windows portable package
+        run: npm run build:portable --workspace=windows
       - uses: actions/upload-artifact@v4
         with:
           name: ycdesk-windows-portable
           path: windows/dist-v2/YCDesk-Portable-*.exe
 
-  # === Verify Android ===
-  android-test:
-    name: Verify & Build Web Bundle (Android)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - name: Install Android dependencies
-        run: |
-          cd android && npm ci
-      - name: Run Android unit tests
-        run: |
-          cd android && npm test
-      - name: Build Android Web Bundle
-        run: |
-          cd android && npm run build
-
-  # === Build Android (main only) ===
   build-android:
     name: Build Android
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     needs: [lint, android-test]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17
@@ -133,16 +140,21 @@ jobs:
         uses: android-actions/setup-android@v3
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - name: Build Android Client
-        run: |
-          cd android && npm ci && npm run build
+          node-version: '22.16.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root npm workspace
+        run: npm ci --no-audit --no-fund
+      - name: Build Android Web Bundle
+        run: npm run build --workspace=android
       - name: Build Android Client APK
         run: |
-          cd android/android && ./gradlew assembleDebug
+          cd android/android
+          ./gradlew assembleDebug
       - name: Build Android Server APK
         run: |
-          cd android-server && ./gradlew assembleDebug
+          cd android-server
+          ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: ycdesk-android-apk
@@ -150,20 +162,23 @@ jobs:
             android/android/app/build/outputs/apk/debug/*.apk
             android-server/app/build/outputs/apk/debug/*.apk
 
-  # === Build Linux (main only) ===
   build-linux:
     name: Build Linux
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     needs: [lint, test-linux]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - name: Build
-        run: |
-          cd linux && npm ci && npm run build
+          node-version: '22.16.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root npm workspace
+        run: npm ci --no-audit --no-fund
+      - name: Build Linux package
+        run: npm run build --workspace=linux
       - uses: actions/upload-artifact@v4
         with:
           name: ycdesk-linux
