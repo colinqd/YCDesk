@@ -1,0 +1,56 @@
+name: One-time nested lockfile verification
+
+on:
+  push:
+    branches:
+      - chore/v0.3-phase0-engineering-baseline
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: chore/v0.3-phase0-engineering-baseline
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Regenerate standalone lockfiles
+        run: |
+          npm install --package-lock-only --prefix windows/service --ignore-scripts --no-audit --no-fund
+          npm install --package-lock-only --prefix linux/server --ignore-scripts --no-audit --no-fund
+          npm install --package-lock-only --prefix server-gui/server --ignore-scripts --no-audit --no-fund
+      - name: Install root workspaces
+        run: npm ci --no-audit --no-fund
+      - name: Verify standalone installs
+        run: |
+          npm ci --prefix windows/service --no-audit --no-fund
+          npm ci --prefix linux/server --no-audit --no-fund
+          npm ci --prefix server-gui/server --no-audit --no-fund
+      - name: Lint
+        run: npm run lint -- --max-warnings 0
+      - name: Windows unit tests
+        run: npm run test --workspace=windows -- --reporter verbose
+      - name: Windows integration tests
+        run: npm run test --workspace=windows -- --config vitest.integration.config.js --reporter verbose
+      - name: Linux tests
+        run: npm run test --workspace=linux -- --reporter verbose
+      - name: Android tests
+        run: npm run test --workspace=android
+      - name: Signaling server tests
+        run: npm run test --workspace=server
+      - name: Commit standalone lockfiles
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add windows/service/package-lock.json linux/server/package-lock.json server-gui/server/package-lock.json
+          if git diff --cached --quiet; then
+            echo "Standalone lockfiles already match their manifests."
+            exit 0
+          fi
+          git commit -m "chore: synchronize standalone package lockfiles"
+          git push origin chore/v0.3-phase0-engineering-baseline
