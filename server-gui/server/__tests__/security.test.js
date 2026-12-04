@@ -42,3 +42,16 @@ test('TLS certificate read errors do not downgrade to HTTP', () => {
   assert.equal(server.protocol, 'http');
   assert.equal(server.server, null);
 });
+
+test('legacy token option is rejected as a credential source', () => {
+  const previous = process.env.YC_DESK_AUTH_TOKEN;
+  delete process.env.YC_DESK_AUTH_TOKEN;
+  try {
+    const server = new SignalingServer({ token: validToken, noHttps: true, onLog: () => {} });
+    assert.equal(server._isValidToken(validToken), false);
+    assert.equal(server.start(), false);
+  } finally {
+    if (previous === undefined) delete process.env.YC_DESK_AUTH_TOKEN;
+    else process.env.YC_DESK_AUTH_TOKEN = previous;
+  }
+});
