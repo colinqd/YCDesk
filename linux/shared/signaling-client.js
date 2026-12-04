@@ -123,6 +123,7 @@ class SignalingClient {
     try {
       if (this.socket) {
         this.socket.disconnect()
+        this.socket = null
       }
 
       const authToken = this.authToken
@@ -183,6 +184,7 @@ class SignalingClient {
         if (authRejected) {
           this._autoSettled = true
           this._autoDetecting = false
+          this._cancelReconnect()
           if (this._autoTimer) clearTimeout(this._autoTimer)
           this._autoTimer = null
           this._cleanupSocketIO()
