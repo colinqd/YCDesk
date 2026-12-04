@@ -64,12 +64,9 @@ class CredentialsManager {
     logger.info('[CredentialsManager] unlockWithCredentialProvider 被调用')
     
     try {
-      unlockIpcServer.setCredentials(username, password)
-      
-      return { 
-        success: true, 
-        message: 'Credential Provider 解锁已触发' 
-      }
+      const accepted = unlockIpcServer.setCredentials(username, password)
+      if (!accepted) return { success: false, message: '安全凭据通道不可用，已拒绝自动解锁' }
+      return { success: true, message: 'Credential Provider 解锁已触发' }
     } catch (error) {
       logger.error('[CredentialsManager] 设置凭据失败:', error)
       return { success: false, message: '设置凭据失败' }
