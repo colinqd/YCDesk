@@ -1,4 +1,4 @@
-name: Temporary workspace lockfile refresh
+name: Temporary dependency lock refresh
 
 on:
   push:
@@ -11,6 +11,7 @@ permissions:
 jobs:
   refresh-and-verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,22 +19,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.16.0'
-      - name: Regenerate root npm workspace lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Verify clean installation
-        run: npm ci
-      - name: Run lint
-        run: npm run lint
-      - name: Run workspace tests
-        run: npm test
-      - name: Commit regenerated lockfile
+      - name: Regenerate standalone nested package lockfiles
         run: |
-          if git diff --quiet -- package-lock.json; then
-            echo "Root package-lock.json is already synchronized."
-            exit 0
-          fi
+          npm install --package-lock-only --prefix windows/service --ignore-scripts --no-audit --no-fund
+          npm install --package-lock-only --prefix linux/server --ignore-scripts --no-audit --no-fund
+          npm install --package-lock-only --prefix server-gui/server --ignore-scripts --no-audit --no-fund
+      - name: Verify root workspace clean install
+        run: npm ci --no-audit --no-fund
+      - name: Verify standalone package clean installs
+        run: |
+          npm ci --prefix windows/service --no-audit --no-fund
+          npm ci --prefix linux/server --no-audit --no-fund
+          npm ci --prefix server-gui/server --no-audit --no-fund
+      - name: Run lint
+        run: npm run lint -- --max-warnings 0
+      - name: Run all real workspace tests
+        run: npm test
+      - name: Commit verified lockfiles
+        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package-lock.json
-          git commit -m "chore: synchronize npm workspace lockfile"
+          git add windows/service/package-lock.json linux/server/package-lock.json server-gui/server/package-lock.json
+          if git diff --cached --quiet; then
+            echo "Standalone lockfiles are already synchronized."
+            exit 0
+          fi
+          git commit -m "chore: synchronize standalone package lockfiles"
           git push origin chore/v0.3-phase0-engineering-baseline
