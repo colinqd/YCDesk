@@ -27,3 +27,18 @@ When their manifests change, regenerate and verify each lockfile from the reposi
 - Every root workspace CI job installs dependencies from the root lockfile.
 - Tests run against their owning workspace; a placeholder command that exits successfully is not considered a test.
 - Generated Gradle caches, build outputs, Electron distribution directories, and dependency directories are not committed.
+
+## Local validation commands
+
+Run these from the repository root after `npm ci`:
+
+```sh
+npm run lint -- --max-warnings 0
+npm run test --workspace=windows -- --reporter verbose
+npm run test --workspace=windows -- --config vitest.integration.config.js --reporter verbose
+npm run test --workspace=linux -- --reporter verbose
+npm run test --workspace=android
+npm run test --workspace=server
+```
+
+Vitest configurations must exclude nested dependency and generated-output directories (for example, `**/node_modules/**`) so third-party package test files are never mistaken for YCDesk tests.
