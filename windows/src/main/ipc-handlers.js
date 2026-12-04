@@ -119,6 +119,25 @@ function init(deviceIdParam, loggerParam) {
 
   // Watchdog 状态更新（渲染进程汇报连接状态）
   const { ipcMain } = require('electron')
+  ipcMain.handle('get-signaling-auth-token', async (event) => {
+    const mainWindow = getMainWindow()
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      return { success: false, error: '未授权的信令凭据访问' }
+    }
+    const token = process.env.YC_DESK_AUTH_TOKEN || ''
+    if (Buffer.byteLength(token, 'utf8') < 32) {
+      return { success: false, error: '未配置有效的 YC_DESK_AUTH_TOKEN（至少 32 字节）' }
+    }
+    return { success: true, token }
+  })
+  ipcMain.handle('reset-remote-input-state', async (event) => {
+    const mainWindow = getMainWindow()
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      return { success: false, error: '未授权的输入状态重置' }
+    }
+    inputHandler.resetAllInputState()
+    return { success: true }
+  })
   ipcMain.on('watchdog-status-response', (event, status) => {
     try {
       if (status && typeof status === 'object') {

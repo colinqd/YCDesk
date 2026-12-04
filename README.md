@@ -102,11 +102,75 @@ npx cap sync
 
 ##### 信令服务器
 
+生产环境必须使用 HTTPS/WSS，并配置至少 32 字节的随机共享认证令牌。可先生成 32 字节随机值（输出为 64 位十六进制字符串）：
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+服务器启动示例：
+
 ```bash
 cd server
 npm install
-node server.js
+
+# Linux / macOS
+export YC_DESK_AUTH_TOKEN="替换为至少32字节的随机令牌"
+node server.js --cert ./server.crt --key ./server.key
+
+# Windows PowerShell
+$env:YC_DESK_AUTH_TOKEN = "替换为至少32字节的随机令牌"
+node server.js --cert .\server.crt --key .\server.key
 ```
+
+仅在受信任的开发网络中，才可显式使用明文模式：
+
+```bash
+export YC_DESK_AUTH_TOKEN="替换为生成的随机令牌"
+node server.js --no-https
+```
+
+所有客户端必须在 Socket.IO 握手的 `auth.token` 字段中提供同一令牌。HTTP/WS 不加密，不能用于公网部署。
+
+客户端令牌配置：
+
+- **Windows / Linux 桌面端**：启动客户端前设置 `YC_DESK_AUTH_TOKEN` 环境变量，值必须与信令服务器一致。Windows 服务以服务账户运行时，应配置系统级环境变量并重启服务。
+- **Android**：在信令服务器地址下方首次输入令牌并连接。应用使用 Android Keystore 加密保存，按服务器地址分别存储；之后可留空自动读取。
+- 不要将令牌写入源码、Git、普通 JSON 配置或日志。客户端未配置令牌时应拒绝连接。
+
+### 信令服务器安全默认值
+
+- 握手按来源 IP 限制为每分钟最多 30 次；反向代理部署只有在明确启用可信代理配置后才读取 `X-Forwarded-For`。
+- 单连接事件限流：设备注册 3 次/分钟、连接请求 5 次/10 秒、连接响应 10 次/10 秒、SDP offer/answer 各 30 次/10 秒、ICE candidate 120 次/10 秒。
+- 单条 SDP/ICE 信令负载上限 256 KiB。
+- 连接请求等待确认最多 30 秒；被接受的会话最长 24 小时，任一设备断线立即清理相关会话。
+- 已建立的 P2P 会话不因信令静默而提前过期，避免长时间媒体直连后 ICE 重协商失败。
+- 会话 ID 使用 128-bit 随机值；设备 ID、Socket.IO ID 和会话 ID 在服务器日志中使用摘要标识，不记录完整值。
+- 上述限流值当前为服务器默认策略，后续可根据部署规模做配置化和压测校准。
+
+### Android 输入通道可靠性
+
+- 键盘按下/释放、鼠标按键、文本输入走有序可靠的 control DataChannel。
+- 高频鼠标移动和滚轮走无序、不重传的 input DataChannel，避免把低价值移动事件堆积到可靠通道。
+- 被控 Android 端跟踪已按下的键和鼠标按钮；control 通道关闭或 PeerConnection 断开时主动释放残留状态，降低丢失 key-up/mouse-up 后出现“按键卡住”的风险。
+
+### STUN / TURN 中继配置
+
+默认仅使用公共 STUN 服务；需要 TURN 中继时，在信令服务器上配置 coturn REST 共享密钥，**不要把共享密钥放入客户端或提交到 Git**：
+
+```bash
+export YC_DESK_TURN_URLS="turn:turn.example.com:3478?transport=udp;turns:turn.example.com:5349"
+export YC_DESK_TURN_SHARED_SECRET="与 coturn static-auth-secret 完全一致的高强度随机密钥"
+export YC_DESK_TURN_CREDENTIAL_TTL_SECONDS="86400"
+# 可选：覆盖默认 STUN 服务
+export YC_DESK_STUN_URLS="stun:stun.example.com:3478"
+```
+
+- coturn 需要启用 REST API 共享密钥认证（`use-auth-secret`），并使用相同的 `static-auth-secret`。
+- 客户端通过已认证的 `GET /api/ice-config` 获取 ICE 配置；服务器使用 HMAC-SHA1 签发短期 TURN username/credential。
+- API 响应设置 `Cache-Control: no-store`，客户端不持久化 TURN 凭据。
+- 未配置 TURN URL 或共享密钥时，接口只返回 STUN 配置，P2P 直连仍可工作，但不会有 TURN 中继兜底。
+- TURN 凭据默认有效 24 小时，与信令会话 24 小时上限对齐，避免健康长会话中途因 REST 凭据过期而失去中继。可通过环境变量调整，但生产环境建议不短于最长会话时长；网络切换后的 ICE restart 应重新获取凭据。
 
 ## 📖 详细文档
 

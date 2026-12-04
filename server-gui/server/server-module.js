@@ -14,7 +14,11 @@ class SignalingServer {
       cert: options.cert || null,
       key: options.key || null,
       noHttps: options.noHttps || false,
-      authToken: options.authToken || options.token || process.env.YC_DESK_AUTH_TOKEN || null
+      authToken: options.authToken || options.token || process.env.YC_DESK_AUTH_TOKEN || null,
+      turnUrls: options.turnUrls || process.env.YC_DESK_TURN_URLS || '',
+      turnSharedSecret: options.turnSharedSecret || process.env.YC_DESK_TURN_SHARED_SECRET || null,
+      stunUrls: options.stunUrls || process.env.YC_DESK_STUN_URLS || 'stun:stun.l.google.com:19302;stun:stun1.l.google.com:19302',
+      turnCredentialTtlSeconds: Number(options.turnCredentialTtlSeconds || process.env.YC_DESK_TURN_CREDENTIAL_TTL_SECONDS) || 86400
     };
     
     this.app = express();
@@ -23,6 +27,17 @@ class SignalingServer {
     this.devices = new Map();
     this.sessions = new Map();
     this.cleanupInterval = null;
+    this.connectionAttempts = new Map();
+    this.iceConfigAttempts = new Map();
+    this.securityLimits = {
+      handshake: { max: 30, windowMs: 60000 },
+      register: { max: 3, windowMs: 60000 },
+      'connect-request': { max: 5, windowMs: 10000 },
+      'connection-response': { max: 10, windowMs: 10000 },
+      offer: { max: 30, windowMs: 10000 },
+      answer: { max: 30, windowMs: 10000 },
+      'ice-candidate': { max: 120, windowMs: 10000 }
+    };
     this.protocol = 'http';
     this.wsProtocol = 'ws';
     this.isRunning = false;
@@ -35,6 +50,11 @@ class SignalingServer {
   }
 
   start() {
+    if (!this.options.authToken || Buffer.byteLength(String(this.options.authToken), 'utf8') < 32) {
+      this.log('启动被拒绝：必须配置至少 32 字节的 YC_DESK_AUTH_TOKEN/认证令牌', 'error');
+      return false;
+    }
+
     if (this.isRunning) {
       this.log('服务器已经在运行中', 'warning');
       return false;
@@ -49,7 +69,7 @@ class SignalingServer {
       this.isRunning = true;
       return true;
     } catch (error) {
-      this.log('启动服务器失败: ' + error.message, 'error');
+      this.log('启动服务器失败: ' + (error.code || error.name || 'unknown'), 'error');
       return false;
     }
   }
@@ -86,11 +106,145 @@ class SignalingServer {
 
     this.devices.clear();
     this.sessions.clear();
+    this.connectionAttempts.clear();
+    this.iceConfigAttempts.clear();
     this.isRunning = false;
   }
 
+  _consumeRateLimit(store, key, max, windowMs, now = Date.now()) {
+    const current = store.get(key);
+    if (!current || current.resetAt <= now) {
+      store.set(key, { count: 1, resetAt: now + windowMs });
+      if (store.size > 10000) {
+        for (const [entryKey, entry] of store.entries()) {
+          if (entry.resetAt <= now) store.delete(entryKey);
+        }
+      }
+      return { allowed: true, retryAfterMs: 0 };
+    }
+    if (current.count >= max) {
+      return { allowed: false, retryAfterMs: Math.max(1, current.resetAt - now) };
+    }
+    current.count += 1;
+    return { allowed: true, retryAfterMs: 0 };
+  }
+
+  _getClientIp(socket) {
+    const headers = socket?.handshake?.headers || {};
+    if (this.options.trustProxy === true || process.env.TRUST_PROXY === 'true') {
+      const forwarded = headers['x-forwarded-for'];
+      if (typeof forwarded === 'string' && forwarded.trim()) {
+        return forwarded.split(',')[0].trim().slice(0, 64);
+      }
+    }
+    return String(socket?.handshake?.address || 'unknown').slice(0, 64);
+  }
+
+  _safeLogId(value) {
+    if (typeof value !== 'string' || !value) return 'unknown';
+    return crypto.createHash('sha256').update(value.slice(0, 128)).digest('hex').slice(0, 10);
+  }
+
+  _allowSocketEvent(socket, eventName) {
+    const limit = this.securityLimits[eventName];
+    if (!limit) return true;
+    if (!socket.data) socket.data = {};
+    if (!socket.data.eventRateLimits) socket.data.eventRateLimits = new Map();
+    const result = this._consumeRateLimit(
+      socket.data.eventRateLimits,
+      eventName,
+      limit.max,
+      limit.windowMs
+    );
+    if (result.allowed) return true;
+
+    socket.data.rateLimitStrikes = (socket.data.rateLimitStrikes || 0) + 1;
+    this.log('事件限流: ' + eventName + ' device=' + this._safeLogId(socket.deviceId), 'warning');
+    socket.emit('rate-limit', { event: eventName, retryAfterMs: result.retryAfterMs });
+    if (socket.data.rateLimitStrikes >= 5) {
+      socket.disconnect(true);
+    }
+    return false;
+  }
+
+  _notifySessionEnd(session, reason, pending = false) {
+    const eventName = pending ? 'connection-failed' : 'session-ended';
+    const payload = pending
+      ? { reason, sessionId: session.sessionId }
+      : { reason, sessionId: session.sessionId };
+    const peerIds = [session.fromDeviceId, session.toDeviceId];
+    for (const deviceId of peerIds) {
+      const device = this.devices.get(deviceId);
+      if (device) this.io?.to(device.socketId).emit(eventName, payload);
+    }
+  }
+
+  _cleanupExpiredSessions(now = Date.now()) {
+    for (const [sessionId, session] of this.sessions.entries()) {
+      const createdAt = Number(session.createdAt) || now;
+      const pendingExpired = session.status === 'pending' && now - createdAt > 30000;
+      // Accepted WebRTC sessions may legitimately be signaling-idle while media flows P2P.
+      // Expire by maximum lifetime; disconnect cleanup handles offline peers.
+      const acceptedExpired = session.status === 'accepted' && now - createdAt > 86400000;
+      if (pendingExpired || acceptedExpired || session.status === 'rejected') {
+        this.sessions.delete(sessionId);
+        this._notifySessionEnd({ ...session, sessionId }, pendingExpired ? 'request-timeout' : 'session-timeout', pendingExpired);
+        this.log('清理会话: ' + this._safeLogId(sessionId) + ' reason=' + (pendingExpired ? 'request-timeout' : 'session-timeout'), 'info');
+      }
+    }
+  }
+
+  _parseUrlList(value, allowedProtocols) {
+    let values = [];
+    if (Array.isArray(value)) {
+      values = value;
+    } else if (typeof value === 'string' && value.trim()) {
+      const trimmed = value.trim();
+      if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          values = Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+          values = [];
+        }
+      } else {
+        values = trimmed.split(/[;,]/);
+      }
+    }
+    return values
+      .filter(item => typeof item === 'string')
+      .map(item => item.trim())
+      .filter(item => item && allowedProtocols.some(protocol => item.toLowerCase().startsWith(protocol)));
+  }
+
+  _buildIceConfig(now = Date.now()) {
+    const stunUrls = this._parseUrlList(this.options.stunUrls, ['stun:', 'stuns:']);
+    const turnUrls = this._parseUrlList(this.options.turnUrls, ['turn:', 'turns:']);
+    const iceServers = [];
+    if (stunUrls.length) iceServers.push({ urls: stunUrls });
+
+    let turnAvailable = false;
+    let expiresAt = null;
+    const secret = this.options.turnSharedSecret;
+    if (turnUrls.length && typeof secret === 'string' && secret.length >= 16) {
+      const ttl = Math.max(60, Math.min(86400, Math.floor(this.options.turnCredentialTtlSeconds)));
+      expiresAt = Math.floor(now / 1000) + ttl;
+      const username = expiresAt + ':ycdesk-' + crypto.randomBytes(8).toString('hex');
+      const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
+      iceServers.push({ urls: turnUrls, username, credential, credentialType: 'password' });
+      turnAvailable = true;
+    }
+
+    return {
+      iceServers,
+      iceTransportPolicy: 'all',
+      turnAvailable,
+      expiresAt
+    };
+  }
+
   _isValidToken(token) {
-    if (!this.options.authToken) return true;
+    if (!this.options.authToken || Buffer.byteLength(String(this.options.authToken), 'utf8') < 32) return false;
     if (typeof token !== 'string') return false;
     const expectedBuf = Buffer.from(String(this.options.authToken), 'utf8');
     const actualBuf = Buffer.from(token, 'utf8');
@@ -116,30 +270,39 @@ class SignalingServer {
   _createServer() {
     this.app = express();
     this.app.disable('x-powered-by');
-    if (!this.options.noHttps && this.options.cert && this.options.key) {
-      try {
-        const httpsOptions = {
-          cert: fs.readFileSync(path.resolve(this.options.cert)),
-          key: fs.readFileSync(path.resolve(this.options.key))
-        };
-        this.server = https.createServer(httpsOptions, this.app);
-        this.protocol = 'https';
-        this.wsProtocol = 'wss';
-        this.log('使用 HTTPS/WSS 模式', 'info');
-      } catch (error) {
-        this.log('加载证书失败，回退到 HTTP 模式: ' + error.message, 'error');
-        this.server = http.createServer(this.app);
-      }
-    } else {
+    if (this.options.noHttps === true) {
       this.server = http.createServer(this.app);
-      this.log('使用 HTTP/WS 模式', 'info');
+      this.protocol = 'http';
+      this.wsProtocol = 'ws';
+      this.log('使用明文 HTTP/WS 模式；仅允许在受信任网络或开发环境使用', 'warning');
+      return;
     }
+
+    if (!this.options.cert || !this.options.key) {
+      throw new Error('未配置 TLS 证书和私钥；如确需在受信任的开发网络使用明文模式，请显式启用 --no-https');
+    }
+
+    const httpsOptions = {
+      cert: fs.readFileSync(path.resolve(this.options.cert)),
+      key: fs.readFileSync(path.resolve(this.options.key))
+    };
+    this.server = https.createServer(httpsOptions, this.app);
+    this.protocol = 'https';
+    this.wsProtocol = 'wss';
+    this.log('使用 HTTPS/WSS 模式', 'info');
   }
 
   _setupMiddleware() {
     const allowedOrigins = this._getAllowedOrigins();
     this.app.use(cors({
-      origin: allowedOrigins || false
+      origin: (origin, callback) => {
+        if (!origin || origin === 'null') return callback(null, true);
+        if (allowedOrigins && allowedOrigins.includes(origin)) return callback(null, true);
+        if (/^(https?|capacitor|ionic):\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      }
     }));
     this.app.use(express.json({ limit: '256kb' }));
 
@@ -149,6 +312,26 @@ class SignalingServer {
         uptime: process.uptime(),
         devices: this.devices.size
       });
+    });
+
+    this.app.get('/api/ice-config', (req, res) => {
+      const ip = String(req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 64);
+      const limit = this._consumeRateLimit(this.iceConfigAttempts, ip, 60, 60000);
+      if (!limit.allowed) {
+        res.set('Retry-After', String(Math.ceil(limit.retryAfterMs / 1000)));
+        res.set('Cache-Control', 'no-store');
+        return res.status(429).json({ error: 'rate_limited', retryAfterMs: limit.retryAfterMs });
+      }
+
+      const authorization = req.get('authorization') || '';
+      const match = /^Bearer\s+(.+)$/i.exec(authorization);
+      if (!match || !this._isValidToken(match[1])) {
+        res.set('Cache-Control', 'no-store');
+        return res.status(401).json({ error: 'unauthorized' });
+      }
+
+      res.set('Cache-Control', 'no-store, private');
+      return res.json(this._buildIceConfig());
     });
 
     this.app.get('/api/status', (req, res) => {
@@ -224,19 +407,34 @@ class SignalingServer {
       maxHttpBufferSize: 5e6
     });
 
-    this.io.on('connection', (socket) => {
-      const token = socket.handshake.auth?.token || socket.handshake.query?.token;
-
-      if (!this._isValidToken(token)) {
-        this.log('拒绝未授权连接: ' + socket.id + ' (token不匹配)', 'warning');
-        socket.emit('auth-error', { message: '认证失败: token无效' });
-        socket.disconnect(true);
-        return;
+    this.io.use((socket, next) => {
+      const ip = this._getClientIp(socket);
+      const attempt = this._consumeRateLimit(
+        this.connectionAttempts,
+        ip,
+        this.securityLimits.handshake.max,
+        this.securityLimits.handshake.windowMs
+      );
+      if (!attempt.allowed) {
+        const error = new Error('连接尝试过于频繁');
+        error.data = { code: 'RATE_LIMITED', retryAfterMs: attempt.retryAfterMs };
+        return next(error);
       }
+      const token = socket.handshake.auth?.token;
+      if (!this._isValidToken(token)) {
+        this.log('拒绝未授权连接: ' + this._safeLogId(socket.id) + ' (token不匹配)', 'warning');
+        const error = new Error('认证失败: token无效');
+        error.data = { code: 'AUTH_REQUIRED' };
+        return next(error);
+      }
+      return next();
+    });
 
-      this.log('新连接: ' + socket.id, 'info');
+    this.io.on('connection', (socket) => {
+      this.log('新连接: ' + this._safeLogId(socket.id), 'info');
 
       socket.on('register', (data) => {
+        if (!this._allowSocketEvent(socket, 'register')) return;
         const rawId = typeof data === 'string' ? data : data?.deviceId;
         const deviceId = this._extractValidId(rawId);
         if (!deviceId) {
@@ -248,7 +446,7 @@ class SignalingServer {
         if (existing && existing.socketId !== socket.id) {
           const existingSocket = this.io?.sockets?.sockets?.get(existing.socketId);
           if (existingSocket && existingSocket.connected) {
-            this.log('拒绝重复注册设备ID: ' + deviceId, 'warning');
+            this.log('拒绝重复注册设备ID: ' + this._safeLogId(deviceId), 'warning');
             socket.emit('register-error', { message: '设备ID已在线，拒绝覆盖注册' });
             return;
           }
@@ -267,11 +465,12 @@ class SignalingServer {
           deviceId: deviceId,
           lastSeen: new Date()
         });
-        this.log('设备注册: ' + deviceId, 'info');
+        this.log('设备注册: ' + this._safeLogId(deviceId), 'info');
         socket.emit('registered', { deviceId });
       });
 
       socket.on('connect-request', (data) => {
+        if (!this._allowSocketEvent(socket, 'connect-request')) return;
         if (!data || typeof data !== 'object') return;
         if (!socket.deviceId) {
           socket.emit('connection-failed', { reason: 'not-registered' });
@@ -284,14 +483,14 @@ class SignalingServer {
           return;
         }
         if (data.fromDeviceId && data.fromDeviceId !== socket.deviceId) {
-          this.log('拒绝伪造来源设备请求: ' + data.fromDeviceId + ' != ' + socket.deviceId, 'warning');
+          this.log('拒绝伪造来源设备请求: ' + this._safeLogId(data.fromDeviceId) + ' != ' + this._safeLogId(socket.deviceId), 'warning');
           socket.emit('connection-failed', { reason: 'unauthorized-sender' });
           return;
         }
 
         const toDevice = this.devices.get(toDeviceId);
         if (!toDevice) {
-          this.log('目标设备不在线: ' + toDeviceId, 'warning');
+          this.log('目标设备不在线: ' + this._safeLogId(toDeviceId), 'warning');
           socket.emit('connection-failed', {
             reason: 'device-offline',
             toDeviceId
@@ -299,34 +498,48 @@ class SignalingServer {
           return;
         }
 
+        const existingSession = Array.from(this.sessions.values()).find(session =>
+          session.fromDeviceId === fromDeviceId && session.toDeviceId === toDeviceId &&
+          (session.status === 'pending' || session.status === 'accepted')
+        );
+        if (existingSession) {
+          socket.emit('connection-failed', { reason: 'session-exists' });
+          return;
+        }
+
         const sessionId = this._generateSessionId();
+        const now = Date.now();
         this.sessions.set(sessionId, {
           fromDeviceId,
           toDeviceId,
           status: 'pending',
-          createdAt: new Date()
+          createdAt: now,
+          lastActivityAt: now
         });
 
         this.io.to(toDevice.socketId).emit('incoming-connection', {
           fromDeviceId,
           sessionId
         });
-        this.log('连接请求: ' + fromDeviceId + ' -> ' + toDeviceId, 'info');
+        this.log('连接请求: ' + this._safeLogId(fromDeviceId) + ' -> ' + this._safeLogId(toDeviceId), 'info');
       });
 
       socket.on('connection-response', (data) => {
+        if (!this._allowSocketEvent(socket, 'connection-response')) return;
         if (!data || typeof data !== 'object' || !socket.deviceId) return;
         const { sessionId, accepted } = data;
-        if (typeof sessionId !== 'string') return;
+        if (typeof sessionId !== 'string' || typeof accepted !== 'boolean') return;
         const session = this.sessions.get(sessionId);
-        if (!session) return;
+        if (!session || session.status !== 'pending') return;
 
         if (session.toDeviceId !== socket.deviceId) {
-          this.log('拒绝非目标设备的连接响应: ' + socket.deviceId + ' for ' + sessionId, 'warning');
+          this.log('拒绝非目标设备的连接响应: ' + this._safeLogId(socket.deviceId) + ' for ' + this._safeLogId(sessionId), 'warning');
           return;
         }
 
         session.status = accepted ? 'accepted' : 'rejected';
+        session.lastActivityAt = Date.now();
+        if (accepted) session.acceptedAt = Date.now();
         const fromDevice = this.devices.get(session.fromDeviceId);
         if (fromDevice) {
           this.io.to(fromDevice.socketId).emit('connection-result', {
@@ -336,10 +549,12 @@ class SignalingServer {
             toDeviceId: session.toDeviceId
           });
         }
-        this.log('连接响应: ' + sessionId + ' -> ' + (accepted ? 'accepted' : 'rejected'), 'info');
+        this.log('连接响应: ' + this._safeLogId(sessionId) + ' -> ' + (accepted ? 'accepted' : 'rejected'), 'info');
+        if (!accepted) this.sessions.delete(sessionId);
       });
 
       const relaySessionSignal = (eventName, payloadField) => (data) => {
+        if (!this._allowSocketEvent(socket, eventName)) return;
         if (!data || typeof data !== 'object' || !socket.deviceId) return;
         const sessionId = data.sessionId;
         const toDeviceId = this._extractValidId(data.toDeviceId);
@@ -348,11 +563,15 @@ class SignalingServer {
 
         const session = this.sessions.get(sessionId);
         if (!session) {
-          this.log(`拒绝无效会话信令 ${eventName}: ${sessionId}`, 'warning');
+          this.log(`拒绝无效会话信令 ${eventName}: ${this._safeLogId(sessionId)}`, 'warning');
+          return;
+        }
+        if (session.status !== 'accepted') {
+          socket.emit('connection-failed', { reason: 'session-not-accepted', sessionId });
           return;
         }
         if (socket.deviceId !== session.fromDeviceId && socket.deviceId !== session.toDeviceId) {
-          this.log(`拒绝跨会话信令 ${eventName}: ${socket.deviceId} not in ${sessionId}`, 'warning');
+          this.log(`拒绝跨会话信令 ${eventName}: ${this._safeLogId(socket.deviceId)} not in ${this._safeLogId(sessionId)}`, 'warning');
           return;
         }
         const expectedPeer = socket.deviceId === session.fromDeviceId
@@ -362,11 +581,24 @@ class SignalingServer {
           return;
         }
 
+        let payloadBytes = 0;
+        try {
+          payloadBytes = Buffer.byteLength(JSON.stringify(signalData), 'utf8');
+        } catch (_) {
+          socket.emit('connection-failed', { reason: 'invalid-signal-payload', sessionId });
+          return;
+        }
+        if (payloadBytes > 262144) {
+          socket.emit('connection-failed', { reason: 'signal-payload-too-large', sessionId });
+          return;
+        }
+
+        session.lastActivityAt = Date.now();
         const toDevice = this.devices.get(toDeviceId);
         if (toDevice) {
           this.io.to(toDevice.socketId).emit(eventName, { sessionId, [payloadField]: signalData });
           if (eventName !== 'ice-candidate') {
-            this.log(`转发${eventName}: ${sessionId} -> ${toDeviceId}`, 'info');
+            this.log(`转发${eventName}: ${this._safeLogId(sessionId)} -> ${this._safeLogId(toDeviceId)}`, 'info');
           }
         }
       };
@@ -376,11 +608,18 @@ class SignalingServer {
       socket.on('ice-candidate', relaySessionSignal('ice-candidate', 'candidate'));
 
       socket.on('disconnect', () => {
-        for (const [deviceId, device] of this.devices.entries()) {
-          if (device.socketId === socket.id) {
-            this.devices.delete(deviceId);
-            this.log('设备断开: ' + deviceId, 'info');
-            break;
+        const disconnectedDeviceId = socket.deviceId;
+        if (disconnectedDeviceId) {
+          const device = this.devices.get(disconnectedDeviceId);
+          if (device && device.socketId === socket.id) this.devices.delete(disconnectedDeviceId);
+          this.log('设备断开: ' + this._safeLogId(disconnectedDeviceId), 'info');
+
+          for (const [sessionId, session] of this.sessions.entries()) {
+            if (session.fromDeviceId === disconnectedDeviceId || session.toDeviceId === disconnectedDeviceId) {
+              const pending = session.status === 'pending';
+              this._notifySessionEnd({ ...session, sessionId }, 'peer-disconnected', pending);
+              this.sessions.delete(sessionId);
+            }
           }
         }
         socket.deviceId = null;
@@ -398,22 +637,15 @@ class SignalingServer {
 
   _startCleanup() {
     this.cleanupInterval = setInterval(() => {
-      const now = new Date();
-      for (const [sessionId, session] of this.sessions.entries()) {
-        const age = now - session.createdAt;
-        if (age > 300000) {
-          this.sessions.delete(sessionId);
-          this.log('清理过期会话: ' + sessionId, 'info');
-        }
-      }
-    }, 60000);
+      this._cleanupExpiredSessions(Date.now());
+    }, 10000);
     if (typeof this.cleanupInterval.unref === 'function') {
       this.cleanupInterval.unref();
     }
   }
 
   _generateSessionId() {
-    return crypto.randomBytes(6).toString('hex').toUpperCase();
+    return crypto.randomBytes(16).toString('hex').toUpperCase();
   }
 }
 

@@ -270,16 +270,7 @@ function sendKey(keyCode) {
   const message = JSON.stringify(inputCommand)
 
   // 优先使用 control 通道（可靠，已知可用）
-  const dataReady = s.dataChannel && s.dataChannel.readyState === 'open';
-  const inputReady = s.inputChannel && s.inputChannel.readyState === 'open';
-
-  if (dataReady) {
-    s.dataChannel.send(message);
-  } else if (inputReady) {
-    if (s.inputChannel.bufferedAmount < 65536) {
-      s.inputChannel.send(message);
-    }
-  }
+  s.dataChannel.send(message);
 
   setTimeout(() => {
     const upCommand = convertToInputCommand({
@@ -293,16 +284,7 @@ function sendKey(keyCode) {
     })
     const upMessage = JSON.stringify(upCommand)
 
-    const dataReady2 = s.dataChannel && s.dataChannel.readyState === 'open';
-    const inputReady2 = s.inputChannel && s.inputChannel.readyState === 'open';
-
-    if (dataReady2) {
-      s.dataChannel.send(upMessage);
-    } else if (inputReady2) {
-      if (s.inputChannel.bufferedAmount < 65536) {
-        s.inputChannel.send(upMessage);
-      }
-    }
+    if (s.dataChannel && s.dataChannel.readyState === 'open') s.dataChannel.send(upMessage)
   }, 50)
   
   if (s.activeModifiers.Shift) {
@@ -488,9 +470,7 @@ function setupSystemKbBarDrag() {
 
 function sendEnterKey() {
   const dataReady = s.dataChannel && s.dataChannel.readyState === 'open'
-  const inputReady = s.inputChannel && s.inputChannel.readyState === 'open'
-
-  if (!dataReady && !inputReady) return
+  if (!dataReady) return
 
   const downCommand = convertToInputCommand({
     type: 'keydown',
@@ -503,13 +483,7 @@ function sendEnterKey() {
   })
   const downMessage = JSON.stringify(downCommand)
 
-  if (dataReady) {
-    s.dataChannel.send(downMessage)
-  } else if (inputReady) {
-    if (s.inputChannel.bufferedAmount < 65536) {
-      s.inputChannel.send(downMessage)
-    }
-  }
+  s.dataChannel.send(downMessage)
 
   setTimeout(() => {
     const upCommand = convertToInputCommand({
@@ -523,16 +497,7 @@ function sendEnterKey() {
     })
     const upMessage = JSON.stringify(upCommand)
 
-    const dataReady2 = s.dataChannel && s.dataChannel.readyState === 'open'
-    const inputReady2 = s.inputChannel && s.inputChannel.readyState === 'open'
-
-    if (dataReady2) {
-      s.dataChannel.send(upMessage)
-    } else if (inputReady2) {
-      if (s.inputChannel.bufferedAmount < 65536) {
-        s.inputChannel.send(upMessage)
-      }
-    }
+    if (s.dataChannel && s.dataChannel.readyState === 'open') s.dataChannel.send(upMessage)
   }, 50)
 }
 
@@ -540,28 +505,20 @@ function sendTextInput(text) {
   if (!text) return
 
   const dataReady = s.dataChannel && s.dataChannel.readyState === 'open'
-  const inputReady = s.inputChannel && s.inputChannel.readyState === 'open'
 
-  if (!dataReady && !inputReady) return
+  if (!dataReady) return
 
   try {
-    console.log('[DIAG] sendTextInput: text="' + text + '" len=' + text.length)
+    console.log('[DIAG] sendTextInput: 字符数=' + text.length)
     const inputCommand = createInputCommand(
       INPUT_TYPES.TEXT_INPUT,
       { text: text }
     )
     const message = JSON.stringify(inputCommand)
-    console.log('[DIAG] sendTextInput: command=', message.substring(0, 100))
+    console.log('[DIAG] sendTextInput: 已生成输入命令，消息字节数=' + message.length)
 
-    if (dataReady) {
-      s.dataChannel.send(message)
-      console.log('[DIAG] sendTextInput: 已通过 dataChannel 发送')
-    } else if (inputReady) {
-      if (s.inputChannel.bufferedAmount < 65536) {
-        s.inputChannel.send(message)
-        console.log('[DIAG] sendTextInput: 已通过 inputChannel 发送')
-      }
-    }
+    s.dataChannel.send(message)
+    console.log('[DIAG] sendTextInput: 已通过可靠 dataChannel 发送')
   } catch (e) {
     console.error('[DIAG] sendTextInput error:', e.message, e.stack)
   }

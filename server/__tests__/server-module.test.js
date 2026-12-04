@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const WebSocket = require('ws');
 const SignalingServer = require('../../server-gui/server/server-module');
+const VALID_TOKEN = '0123456789abcdef0123456789abcdef';
 
 function httpGet(port, pathname) {
   return new Promise((resolve, reject) => {
@@ -20,6 +21,7 @@ async function startEphemeralServer(options = {}) {
   const srv = new SignalingServer({
     port: 0,
     noHttps: true,
+    authToken: VALID_TOKEN,
     onLog: () => {},
     ...options
   });
@@ -35,9 +37,10 @@ async function startEphemeralServer(options = {}) {
   return { srv, port: address.port };
 }
 
-function connectSocketIoClient(port, token) {
+function connectSocketIoClient(port, token, queryToken) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`);
+    const query = queryToken ? `&token=${encodeURIComponent(queryToken)}` : '';
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket${query}`);
     const events = [];
     const waiters = [];
     let opened = false;
@@ -62,6 +65,15 @@ function connectSocketIoClient(port, token) {
       if (text.startsWith('0')) {
         const authPayload = token ? JSON.stringify({ token }) : '';
         ws.send(`40${authPayload}`);
+        return;
+      }
+      if (text.startsWith('44')) {
+        try {
+          const packet = JSON.parse(text.slice(2));
+          reject(new Error(packet.message || 'Socket.IO connection rejected'));
+        } catch (_) {
+          reject(new Error('Socket.IO connection rejected'));
+        }
         return;
       }
       if (text.startsWith('40')) {
@@ -156,20 +168,19 @@ describe('SignalingServer (server-module.js)', () => {
   });
 
   it('启用 authToken 时应使用 timingSafeEqual 校验并拒绝非法/错长度 token', async () => {
-    const { srv, port } = await startEphemeralServer({ authToken: 'secret-token-42' });
+    const { srv, port } = await startEphemeralServer({ authToken: VALID_TOKEN });
     activeServers.push(srv);
 
-    assert.equal(srv._isValidToken('secret-token-42'), true);
+    assert.equal(srv._isValidToken(VALID_TOKEN), true);
     assert.equal(srv._isValidToken('short'), false);
-    assert.equal(srv._isValidToken('secret-token-43'), false);
+    assert.equal(srv._isValidToken(VALID_TOKEN.slice(0, -1) + '3'), false);
     assert.equal(srv._isValidToken(null), false);
 
-    const badClient = await connectSocketIoClient(port, 'wrong-token');
-    activeClients.push(badClient);
-    const errPayload = await badClient.waitFor('auth-error');
-    assert.match(errPayload.message, /token无效/);
+    await assert.rejects(connectSocketIoClient(port, 'wrong-token'), /token无效/);
+    await assert.rejects(connectSocketIoClient(port, null), /token无效/);
+    await assert.rejects(connectSocketIoClient(port, null, VALID_TOKEN), /token无效/);
 
-    const goodClient = await connectSocketIoClient(port, 'secret-token-42');
+    const goodClient = await connectSocketIoClient(port, VALID_TOKEN);
     activeClients.push(goodClient);
     goodClient.emit('register', { deviceId: 'DEV_AUTH_1' });
     const regPayload = await goodClient.waitFor('registered');
@@ -180,8 +191,8 @@ describe('SignalingServer (server-module.js)', () => {
     const { srv, port } = await startEphemeralServer();
     activeServers.push(srv);
 
-    const c1 = await connectSocketIoClient(port);
-    const c2 = await connectSocketIoClient(port);
+    const c1 = await connectSocketIoClient(port, VALID_TOKEN);
+    const c2 = await connectSocketIoClient(port, VALID_TOKEN);
     activeClients.push(c1, c2);
 
     c1.emit('register', { deviceId: 'HOST_001' });
@@ -205,9 +216,9 @@ describe('SignalingServer (server-module.js)', () => {
     const { srv, port } = await startEphemeralServer();
     activeServers.push(srv);
 
-    const host = await connectSocketIoClient(port);
-    const ctrl = await connectSocketIoClient(port);
-    const attacker = await connectSocketIoClient(port);
+    const host = await connectSocketIoClient(port, VALID_TOKEN);
+    const ctrl = await connectSocketIoClient(port, VALID_TOKEN);
+    const attacker = await connectSocketIoClient(port, VALID_TOKEN);
     activeClients.push(host, ctrl, attacker);
 
     host.emit('register', { deviceId: 'HOST_A' });
@@ -245,6 +256,135 @@ describe('SignalingServer (server-module.js)', () => {
 
     const relayed = await host.waitFor('offer');
     assert.equal(relayed.offer.sdp, 'legit-sdp');
+  });
+
+  it('应对握手与高频事件执行限流', async () => {
+    const { srv } = await startEphemeralServer();
+    activeServers.push(srv);
+
+    const attempts = new Map();
+    assert.equal(srv._consumeRateLimit(attempts, '127.0.0.1', 2, 1000, 1000).allowed, true);
+    assert.equal(srv._consumeRateLimit(attempts, '127.0.0.1', 2, 1000, 1100).allowed, true);
+    const limited = srv._consumeRateLimit(attempts, '127.0.0.1', 2, 1000, 1200);
+    assert.equal(limited.allowed, false);
+    assert.ok(limited.retryAfterMs > 0);
+    assert.equal(srv._consumeRateLimit(attempts, '127.0.0.1', 2, 1000, 2100).allowed, true);
+
+    const emitted = [];
+    const socket = {
+      data: {},
+      emit: (name, payload) => emitted.push({ name, payload }),
+      disconnect: () => { socket.disconnected = true; }
+    };
+    assert.equal(srv._allowSocketEvent(socket, 'register'), true);
+    assert.equal(srv._allowSocketEvent(socket, 'register'), true);
+    assert.equal(srv._allowSocketEvent(socket, 'register'), true);
+    assert.equal(srv._allowSocketEvent(socket, 'register'), false);
+    assert.equal(emitted[0].name, 'rate-limit');
+  });
+
+  it('ICE 配置接口必须认证，并只签发短期 TURN 凭据', async () => {
+    const secret = 'coturn-rest-secret-for-tests';
+    const { srv, port } = await startEphemeralServer({
+      stunUrls: ['stun:stun.example.test:3478'],
+      turnUrls: ['turn:turn.example.test:3478?transport=udp', 'turns:turn.example.test:5349'],
+      turnSharedSecret: secret,
+      turnCredentialTtlSeconds: 600
+    });
+    activeServers.push(srv);
+
+    const unauthorized = await fetch(`http://127.0.0.1:${port}/api/ice-config`);
+    assert.equal(unauthorized.status, 401);
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/ice-config`, {
+      headers: { Authorization: `Bearer ${VALID_TOKEN}` }
+    });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control') || '', /no-store/);
+
+    const config = await response.json();
+    assert.equal(config.turnAvailable, true);
+    assert.ok(config.iceServers.some(server => server.urls.includes('stun:stun.example.test:3478')));
+    const turn = config.iceServers.find(server => server.username);
+    assert.ok(turn);
+    const expiry = Number(turn.username.split(':')[0]);
+    assert.ok(expiry >= Math.floor(Date.now() / 1000) + 599);
+    const expectedCredential = require('crypto')
+      .createHmac('sha1', secret)
+      .update(turn.username)
+      .digest('base64');
+    assert.equal(turn.credential, expectedCredential);
+    assert.equal(JSON.stringify(config).includes(secret), false);
+  });
+
+  it('默认 TURN 凭据有效期应覆盖 24 小时会话上限', () => {
+    const srv = new SignalingServer({
+      authToken: VALID_TOKEN,
+      turnUrls: ['turn:turn.example.test:3478'],
+      turnSharedSecret: 'coturn-rest-secret-for-tests',
+      onLog: () => {}
+    });
+    const now = 1_800_000_000_000;
+    const config = srv._buildIceConfig(now);
+    const turn = config.iceServers.find(server => server.username);
+    assert.ok(turn);
+    assert.equal(Number(turn.username.split(':')[0]), Math.floor(now / 1000) + 86400);
+  });
+
+  it('待确认会话不得转发 SDP/ICE，只有目标设备接受后才允许转发', async () => {
+    const { srv, port } = await startEphemeralServer();
+    activeServers.push(srv);
+    const host = await connectSocketIoClient(port, VALID_TOKEN);
+    const ctrl = await connectSocketIoClient(port, VALID_TOKEN);
+    activeClients.push(host, ctrl);
+
+    host.emit('register', { deviceId: 'HOST_PENDING' });
+    await host.waitFor('registered');
+    ctrl.emit('register', { deviceId: 'CTRL_PENDING' });
+    await ctrl.waitFor('registered');
+    ctrl.emit('connect-request', { toDeviceId: 'HOST_PENDING' });
+    const incoming = await host.waitFor('incoming-connection');
+
+    ctrl.emit('offer', {
+      sessionId: incoming.sessionId,
+      toDeviceId: 'HOST_PENDING',
+      offer: { type: 'offer', sdp: 'pending-offer' }
+    });
+    const denied = await ctrl.waitFor('connection-failed');
+    assert.equal(denied.reason, 'session-not-accepted');
+    await assert.rejects(host.waitFor('offer', 50), /Timed out waiting for event: offer/);
+
+    host.emit('connection-response', { sessionId: incoming.sessionId, accepted: true });
+    await ctrl.waitFor('connection-result');
+    ctrl.emit('offer', {
+      sessionId: incoming.sessionId,
+      toDeviceId: 'HOST_PENDING',
+      offer: { type: 'offer', sdp: 'accepted-offer' }
+    });
+    const relayed = await host.waitFor('offer');
+    assert.equal(relayed.offer.sdp, 'accepted-offer');
+  });
+
+  it('应清理过期 pending/maximum-age session，并使用 128-bit session ID', async () => {
+    const { srv } = await startEphemeralServer();
+    activeServers.push(srv);
+    const now = Date.now();
+    const pendingId = srv._generateSessionId();
+    const idleId = srv._generateSessionId();
+    assert.equal(pendingId.length, 32);
+    assert.equal(idleId.length, 32);
+    srv.sessions.set(pendingId, {
+      fromDeviceId: 'A', toDeviceId: 'B', status: 'pending',
+      createdAt: now - 31000, lastActivityAt: now - 31000
+    });
+    srv.sessions.set(idleId, {
+      fromDeviceId: 'C', toDeviceId: 'D', status: 'accepted',
+      createdAt: now - 86400001, lastActivityAt: now
+    });
+
+    srv._cleanupExpiredSessions(now);
+    assert.equal(srv.sessions.has(pendingId), false);
+    assert.equal(srv.sessions.has(idleId), false);
   });
 
   it('stop 后应清理定时器与状态，再次 start 应可重新正常服务', async () => {

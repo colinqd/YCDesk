@@ -343,7 +343,7 @@
                     </div>
                 </div>
 
-                <div class="cert-config" id="certConfig">
+                <div class="cert-config show" id="certConfig">
                     <div class="input-group">
                         <label>证书文件</label>
                         <div class="file-input-wrapper">
@@ -358,6 +358,14 @@
                             <button class="btn btn-secondary" onclick="selectKeyFile()">浏览</button>
                         </div>
                     </div>
+                </div>
+
+                <div class="input-group">
+                    <label for="authToken">信令认证令牌（至少 32 字节）</label>
+                    <input type="password" id="authToken" autocomplete="new-password"
+                        placeholder="输入与客户端一致的随机认证令牌"
+                        style="width:100%;padding:10px 12px;border:2px solid #e9ecef;border-radius:8px;font-size:14px;">
+                    <small style="display:block;margin-top:6px;color:#666;">令牌仅用于本次启动，不会写入配置文件。</small>
                 </div>
 
                 <div class="input-group">

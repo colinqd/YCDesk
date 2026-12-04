@@ -182,6 +182,42 @@ class SignalingModeManager {
       this.uiManager.updateServerStatus('连接中...', 'connecting')
     }
 
+    const credential = await window.electronAPI.getSignalingAuthToken()
+    if (!credential || !credential.success) {
+      const message = credential?.error || '未配置信令认证令牌'
+      this.logFn(message)
+      if (this.uiManager) this.uiManager.updateServerStatus('认证配置失败', 'error')
+      throw new Error(message)
+    }
+    this.signalingClient.setAuthToken(credential.token)
+    try {
+      const iceConfigUrl = new URL(normalizedUrl)
+      iceConfigUrl.protocol = iceConfigUrl.protocol === 'wss:' ? 'https:' : 'http:'
+      iceConfigUrl.pathname = '/api/ice-config'
+      iceConfigUrl.search = ''
+      iceConfigUrl.hash = ''
+      const iceResponse = await fetch(iceConfigUrl.toString(), {
+        headers: { Authorization: 'Bearer ' + credential.token },
+        cache: 'no-store'
+      })
+      if (iceResponse.status === 401) throw new Error('ICE 配置认证失败')
+      if (iceResponse.ok) {
+        const remoteIceConfig = await iceResponse.json()
+        this.runtimeIceConfig = {
+          iceServers: Array.isArray(remoteIceConfig.iceServers) ? remoteIceConfig.iceServers : [],
+          iceTransportPolicy: remoteIceConfig.iceTransportPolicy || 'all'
+        }
+        this.iceCredentialsExpireAt = remoteIceConfig.expiresAt || null
+        this.logFn(remoteIceConfig.turnAvailable ? '已加载服务器下发的 STUN/TURN 配置' : '已加载 STUN 配置（服务器未启用 TURN）')
+      } else {
+        this.runtimeIceConfig = null
+        this.logFn('ICE 配置接口不可用，使用本地 STUN 配置')
+      }
+    } catch (iceError) {
+      if (/认证失败/.test(iceError.message || '')) throw iceError
+      this.runtimeIceConfig = null
+      this.logFn('获取 ICE 配置失败，使用本地 STUN 配置: ' + (iceError.message || 'network error'))
+    }
     this.signalingClient.connect(normalizedUrl)
   }
 
@@ -333,7 +369,7 @@ class SignalingModeManager {
 
   async createPeerConnection() {
     this.logFn('[信令模式] 创建 PeerConnection')
-    this.peerConnection = new RTCPeerConnection(this.config.getIceConfig ? this.config.getIceConfig() : { iceServers: [] })
+    this.peerConnection = new RTCPeerConnection(this.runtimeIceConfig || (this.config.getIceConfig ? this.config.getIceConfig() : { iceServers: [] }))
     
     this.dataChannelManager = new DataChannelManager({
       logger: { log: this.logFn.bind(this), error: console.error }
@@ -346,11 +382,11 @@ class SignalingModeManager {
     this.dataChannelManager.setOnMessage((data) => {
       if (data.type === 'input' || data.inputType) {
         if (data.inputType === 'lock_screen' || data.inputType === 'unlock_screen') {
-          this.logFn('[信令模式] 收到特殊命令: ' + data.inputType + ', 完整数据: ' + JSON.stringify(data))
+          this.logFn('[信令模式] 收到特殊命令: ' + data.inputType)
         } else {
           this.logFn('[信令模式] DIAG dataChannelManager收到输入命令: ' + data.inputType + ', x=' + data.x + ', y=' + data.y + ', button=' + data.button)
         }
-        this._diagLog('信令DataChannelManager收到: type=' + data.type + ' inputType=' + data.inputType + (data.inputType === 'text_input' ? ' text=' + (data.text || '').substring(0, 30) : ''))
+        this._diagLog('信令DataChannelManager收到: type=' + data.type + ' inputType=' + data.inputType + (data.inputType === 'text_input' ? ' chars=' + String(data.text || '').length : ''))
         window.electronAPI.send('remote-input', data)
       } else if (data.type === 'ping') {
         this.dataChannelManager.send({ type: 'pong', timestamp: data.timestamp })
@@ -424,8 +460,11 @@ class SignalingModeManager {
         }
         // 连接建立后启动通道健康检查
         this._startChannelHealthCheck()
-      } else if (state === 'failed') {
-        this.logFn('[信令模式] WebRTC连接失败')
+      } else if (state === 'disconnected' || state === 'failed' || state === 'closed') {
+        this.logFn('[信令模式] WebRTC连接结束，释放残留输入状态')
+        if (!this.isController && window.electronAPI?.resetRemoteInputState) {
+          window.electronAPI.resetRemoteInputState().catch(error => this.logFn('重置远程输入状态失败: ' + error.message))
+        }
       }
     }
 
@@ -435,6 +474,11 @@ class SignalingModeManager {
       
       if (label === 'control') {
         this.dataChannelManager.setDataChannel(event.channel)
+        event.channel.addEventListener('close', () => {
+          if (!this.isController && window.electronAPI?.resetRemoteInputState) {
+            window.electronAPI.resetRemoteInputState().catch(error => this.logFn('control 通道关闭后重置输入状态失败: ' + error.message))
+          }
+        })
       } else if (label === 'input') {
         this.inputChannel = event.channel
         this.inputChannelReady = true
@@ -452,7 +496,7 @@ class SignalingModeManager {
             }
             
             if (data.type === 'input' || data.inputType) {
-              this._diagLog('信令input通道收到: type=' + data.type + ' inputType=' + data.inputType + (data.inputType === 'text_input' ? ' text=' + (data.text || '').substring(0, 30) : ''))
+              this._diagLog('信令input通道收到: type=' + data.type + ' inputType=' + data.inputType + (data.inputType === 'text_input' ? ' chars=' + String(data.text || '').length : ''))
               window.electronAPI.send('remote-input', data)
             }
           } catch (e) {

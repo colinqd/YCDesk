@@ -144,13 +144,18 @@ function start() {
           signalingClient = new SignalingClient({
             deviceId: deviceId,
             serverUrl: config.serverUrl,
+            authToken: process.env.YC_DESK_AUTH_TOKEN,
             logger: logger,
             onIncomingConnection: handleIncomingConnection,
             onConnected: () => logger.info('已连接到信令服务器'),
             onDisconnected: (reason) => logger.warn('与信令服务器断开: ' + reason)
           })
-          await signalingClient.connect()
-          logger.info('信令客户端已启动，连接到: ' + config.serverUrl)
+          const connected = await signalingClient.connect()
+          if (connected) {
+            logger.info('信令客户端已启动，连接到: ' + config.serverUrl)
+          } else {
+            logger.error('信令客户端未能连接；请检查服务器地址和 YC_DESK_AUTH_TOKEN')
+          }
         } catch (e) {
           logger.error('信令客户端启动失败: ' + e.message)
         }

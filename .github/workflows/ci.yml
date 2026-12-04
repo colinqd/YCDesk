@@ -82,11 +82,13 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Run signaling server tests
         run: npm run test --workspace=server
+      - name: Run signaling server security tests
+        run: npm test --prefix server-gui/server
 
   android-test:
     name: Verify & Build Web Bundle (Android)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -94,12 +96,28 @@ jobs:
           node-version: '22.16.0'
           cache: npm
           cache-dependency-path: package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install root npm workspace
         run: npm ci --no-audit --no-fund
       - name: Run Android unit tests
         run: npm run test --workspace=android
       - name: Build Android Web Bundle
         run: npm run build --workspace=android
+      - name: Sync Capacitor native project
+        run: |
+          cd android
+          npx cap sync android
+      - name: Compile Android native sources
+        run: |
+          cd android/android
+          chmod +x gradlew
+          ./gradlew compileDebugJavaWithJavac
 
   build-windows:
     name: Build Windows

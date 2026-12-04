@@ -92,14 +92,21 @@ class InputDispatcher {
             return;
         }
 
-        if (inputReady) {
-            if (s.inputChannel.bufferedAmount < 65536) {
-                s.inputChannel.send(message);
-            } else {
-                s.dataChannel.send(message);
+        const statefulInput = ['mousedown', 'mouseup', 'click', 'dblclick'].includes(inputCommand.inputType)
+        if (statefulInput) {
+            if (!dataReady) {
+                const log = typeof window.log === 'function' ? window.log : console.log
+                log('[INPUT] 可靠控制通道未就绪，暂不发送鼠标按键状态事件')
+                return
             }
+            s.dataChannel.send(message)
+            return
+        }
+
+        if (inputReady && s.inputChannel.bufferedAmount < 65536) {
+            s.inputChannel.send(message)
         } else if (dataReady) {
-            s.dataChannel.send(message);
+            s.dataChannel.send(message)
         }
     }
 }

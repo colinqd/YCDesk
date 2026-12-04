@@ -1,24 +1,28 @@
 import s from './state.js'
 import { MatrixTransformer } from '../shared/components/matrix-transformer.js'
 import { Capacitor } from '@capacitor/core'
-import { handleReceivedInput } from './input-executor.js'
+import { handleReceivedInput, releaseAllRemoteInput } from './input-executor.js'
 import { wsSend, sendDirectMessage } from './signaling.js'
 import { TCPSocket, InputExecutor, ScreenCapture } from './plugins.js'
 
 function getIceConfig() {
-  const iceServers = []
-  const stunServers = [
-    'stun:stun.l.google.com:19302',
-    'stun:stun1.l.google.com:19302',
-    'stun:stun.stunprotocol.org:3478',
-    'stun:stun.services.mozilla.com:3478',
-    'stun:global.stun.twilio.com:3478',
-    'stun:stunserver.org:3478'
-  ]
-  stunServers.forEach(url => {
-    iceServers.push({ urls: url })
-  })
-  return { iceServers }
+  if (s.runtimeIceConfig && Array.isArray(s.runtimeIceConfig.iceServers)) {
+    return {
+      iceServers: s.runtimeIceConfig.iceServers,
+      iceTransportPolicy: s.runtimeIceConfig.iceTransportPolicy || 'all'
+    }
+  }
+  return {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.stunprotocol.org:3478' },
+      { urls: 'stun:stun.services.mozilla.com:3478' },
+      { urls: 'stun:global.stun.twilio.com:3478' },
+      { urls: 'stun:stunserver.org:3478' }
+    ],
+    iceTransportPolicy: 'all'
+  }
 }
 
 function setupOnTrackHandler(peerConnection) {
@@ -143,7 +147,7 @@ async function startDirectControllerConnection() {
     log('提前初始化matrixTransformer完成')
   }
   
-  s.directPeerConnection = new RTCPeerConnection({ iceServers: [] })
+  s.directPeerConnection = new RTCPeerConnection(getIceConfig())
   
   s.directPeerConnection.onicecandidate = (event) => {
     if (event.candidate) {
@@ -185,9 +189,9 @@ async function startDirectControllerConnection() {
   log('已添加视频和音频接收器')
   
   log('创建数据通道（主控端）')
+  // Stateful input must never be dropped; keep this channel fully reliable and ordered.
   s.dataChannel = s.directPeerConnection.createDataChannel('control', {
-    ordered: true,
-    maxRetransmits: 3
+    ordered: true
   })
   setupDataChannel()
   
@@ -249,7 +253,9 @@ async function handleDirectOffer(offer) {
   log('处理直连Offer（被控端）')
   
   try {
-    s.directPeerConnection = new RTCPeerConnection({ iceServers: [] })
+    s.isAndroidControlled = true
+    s.isController = false
+    s.directPeerConnection = new RTCPeerConnection(getIceConfig())
     
     s.directPeerConnection.onicecandidate = (event) => {
       if (event.candidate) {
@@ -269,8 +275,15 @@ async function handleDirectOffer(offer) {
       if (s.directPeerConnection.connectionState === 'connected') {
         s.isConnected = true
         if (typeof window.showToast === 'function') window.showToast('远程控制已连接')
-      } else if (s.directPeerConnection.connectionState === 'disconnected' || s.directPeerConnection.connectionState === 'failed') {
+      } else if (s.directPeerConnection.connectionState === 'disconnected' || s.directPeerConnection.connectionState === 'failed' || s.directPeerConnection.connectionState === 'closed') {
         s.isConnected = false
+        const releasePromise = releaseAllRemoteInput().catch(error => log('释放直连远程输入状态失败: ' + error.message))
+        if (s.directPeerConnection.connectionState === 'failed' || s.directPeerConnection.connectionState === 'closed') {
+          s.isAndroidControlled = false
+          if (Capacitor.isNativePlatform()) {
+            releasePromise.finally(() => InputExecutor.setControlledMode({ enabled: false }).catch(error => log('关闭直连被控模式失败: ' + error.message)))
+          }
+        }
         if (typeof window.showToast === 'function') window.showToast('连接已断开')
         stopScreenCaptureStream()
       }
@@ -310,6 +323,10 @@ async function handleDirectOffer(offer) {
     
     log('直连被控端 Answer已发送')
   } catch (error) {
+    s.isAndroidControlled = false
+    if (Capacitor.isNativePlatform()) {
+      InputExecutor.setControlledMode({ enabled: false }).catch(modeError => log('关闭直连被控模式失败: ' + modeError.message))
+    }
     log('直连被控端 处理Offer失败: ' + error.message)
   }
 }
@@ -473,7 +490,7 @@ function setupDataChannel() {
   s.dataChannel.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data)
-      log('收到数据通道消息: ' + JSON.stringify(data).substring(0, 200))
+      log('收到数据通道消息: type=' + String(data.type || 'unknown') + (data.inputType ? ', inputType=' + data.inputType : ''))
       
       if (data.type === 'resolution-response') {
         log('收到分辨率响应: ' + data.width + 'x' + data.height)
@@ -514,6 +531,7 @@ function setupDataChannel() {
   }
 
   s.dataChannel.onclose = () => {
+    if (s.isAndroidControlled) releaseAllRemoteInput().catch(error => log('释放远程输入状态失败: ' + error.message))
     log('[SIGNALING] 数据通道已关闭 (control)')
     s.isWaitingRenegotiation = false
     s.isDirectControllerMode = false
@@ -567,8 +585,18 @@ async function createPeerConnection() {
         // 被控端连接成功
         if (typeof window.showToast === 'function') window.showToast('远程控制已连接')
       }
-    } else if (s.peerConnection.connectionState === 'disconnected' || s.peerConnection.connectionState === 'failed') {
+    } else if (s.peerConnection.connectionState === 'disconnected' || s.peerConnection.connectionState === 'failed' || s.peerConnection.connectionState === 'closed') {
       s.isConnected = false
+      const wasAndroidControlled = s.isAndroidControlled
+      const releasePromise = wasAndroidControlled
+        ? releaseAllRemoteInput().catch(error => log('释放远程输入状态失败: ' + error.message))
+        : Promise.resolve()
+      if (wasAndroidControlled && (s.peerConnection.connectionState === 'failed' || s.peerConnection.connectionState === 'closed')) {
+        s.isAndroidControlled = false
+        if (Capacitor.isNativePlatform()) {
+          releasePromise.finally(() => InputExecutor.setControlledMode({ enabled: false }).catch(error => log('关闭被控模式失败: ' + error.message)))
+        }
+      }
       if (s.isController) {
         if (typeof window.showToast === 'function') window.showToast('连接已断开')
         if (typeof window.hideRemoteScreen === 'function') window.hideRemoteScreen()
@@ -588,9 +616,9 @@ async function createPeerConnection() {
     log('已添加视频和音频接收器')
     
     log('[SIGNALING] 创建数据通道（主控端）')
+    // Stateful keyboard/button input uses a fully reliable, ordered SCTP channel.
     s.dataChannel = s.peerConnection.createDataChannel('control', {
-      ordered: true,
-      maxRetransmits: 3
+      ordered: true
     })
     setupDataChannel()
     

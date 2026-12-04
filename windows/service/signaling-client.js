@@ -9,6 +9,7 @@ class ServiceSignalingClient {
   constructor(options = {}) {
     this.deviceId = options.deviceId || ''
     this.serverUrl = options.serverUrl || ''
+    this.authToken = options.authToken || process.env.YC_DESK_AUTH_TOKEN || null
     this.logger = options.logger || console
     this.socket = null
     this.isConnected = false
@@ -30,6 +31,11 @@ class ServiceSignalingClient {
       return false
     }
 
+    if (!this.authToken || Buffer.byteLength(String(this.authToken), 'utf8') < 32) {
+      this.logger.error('未配置有效的 YC_DESK_AUTH_TOKEN（至少 32 字节）')
+      return false
+    }
+
     // 构建 HTTP URL（Socket.IO 需要）
     let httpUrl = this.serverUrl.trim()
     httpUrl = httpUrl.replace(/^wss:\/\//i, 'https://')
@@ -43,6 +49,7 @@ class ServiceSignalingClient {
     return new Promise((resolve) => {
       try {
         this.socket = io(httpUrl, {
+          auth: { token: this.authToken },
           transports: ['websocket', 'polling'],
           reconnection: true,
           reconnectionAttempts: 10,
