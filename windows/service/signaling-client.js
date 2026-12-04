@@ -74,7 +74,14 @@ class ServiceSignalingClient {
         })
 
         this.socket.on('connect_error', (err) => {
-          this.logger.error('连接错误: ' + err.message)
+          const authRejected = err?.data?.code === 'AUTH_REQUIRED' || /认证失败|token无效|AUTH_REQUIRED/i.test(err?.message || '')
+          this.isConnected = false
+          if (authRejected) {
+            this.logger.error('信令认证失败，已停止自动重连')
+            if (this.socket) this.socket.disconnect()
+          } else {
+            this.logger.error('连接错误: ' + err.message)
+          }
           resolve(false)
         })
 
