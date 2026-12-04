@@ -127,6 +127,7 @@
     },
     "portable": {
       "artifactName": "YCDesk-Portable-${version}.exe"
-    }
+    },
+    "npmRebuild": false
   }
 }
