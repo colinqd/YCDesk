@@ -74,8 +74,11 @@ function buildHttpUrl(serverUrl) {
 }
 
 function setConnectionMode(mode) {
+  if (mode !== 'auto' && mode !== 'socketio') {
+    throw new Error('不支持的信令传输模式；仅允许经过认证的 Socket.IO')
+  }
   s.connectionMode = mode
-  if (typeof window.log === 'function') window.log('连接方式已设置为: ' + (mode === 'websocket' ? '原始 WebSocket' : 'Socket.IO'))
+  if (typeof window.log === 'function') window.log('连接方式已设置为: ' + (mode === 'auto' ? '自动检测' : 'Socket.IO'))
 }
 
 function startWsHeartbeat() {
@@ -95,25 +98,13 @@ function stopWsHeartbeat() {
 }
 
 function wsSend(type, data) {
-  if (!s.socket) return
-  
-  if (s.connectionMode === 'websocket') {
-    if (s.socket.readyState === WebSocket.OPEN) {
-      s.socket.send(JSON.stringify({ type, ...data }))
-    }
-  } else {
-    if (s.socket && s.socket.connected) {
-      s.socket.emit(type, data)
-    }
+  if (s.socket && s.socket.connected) {
+    s.socket.emit(type, data)
   }
 }
 
 function isSocketConnected() {
-  if (s.connectionMode === 'websocket') {
-    return s.socket && s.socket.readyState === WebSocket.OPEN
-  } else {
-    return s.socket && s.socket.connected
-  }
+  return s.socket && s.socket.connected
 }
 
 function handleWsMessage(data) {
@@ -455,15 +446,9 @@ function disconnectFromServer() {
     clearTimeout(s._autoTimer)
     s._autoTimer = null
   }
-  if (s.connectionMode === 'websocket') {
-    stopWsHeartbeat()
-  }
+  stopWsHeartbeat()
   if (s.socket) {
-    if (s.connectionMode === 'websocket') {
-      s.socket.close()
-    } else {
-      s.socket.disconnect()
-    }
+    s.socket.disconnect()
     s.socket = null
     if (typeof window.log === 'function') window.log('已手动断开服务器连接')
     if (typeof window.updateServerStatus === 'function') window.updateServerStatus('已断开', 'disconnected')
