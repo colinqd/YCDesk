@@ -1,9 +1,8 @@
 # Dependencies
 node_modules/
-server/node_modules/
-server-gui/node_modules/
+**/node_modules/
 
-# Electron
+# Generated build output
 out/
 dist/
 dist-v2/
@@ -11,6 +10,12 @@ dist-debug/
 dist_debug/
 dist_fixed*/
 dist_optimized/
+dist_new/
+server-gui-build/
+
+# Gradle caches and build output
+**/.gradle/
+**/build/
 
 # IDE
 .vscode/
@@ -37,7 +42,7 @@ start_output.txt
 winsw_output.txt
 query
 
-# Build
+# Build artifacts
 *.exe
 *.dmg
 *.AppImage
@@ -59,14 +64,9 @@ server-gui/src/server/server.crt
 server-gui/src/server/server.key
 server-gui/dist/
 
-# Android (Client)
+# Android local configuration
 android/android/app/build/
-android/android/.gradle/
 android/android/local.properties
-
-# Android (Server)
-android-server/.gradle/
-android-server/app/build/
 android-server/local.properties
 
 # User data (contains credentials, device IDs)
@@ -80,7 +80,7 @@ linux/wget-log
 linux/coverage/
 linux/ycdesk-linux-*/
 
-# Windows & Root test coverage / cache
+# Test coverage and caches
 coverage/
 windows/coverage/
 temp-ci/
@@ -88,8 +88,3 @@ temp-ci/
 
 # Trae IDE docs
 .trae/
-
-# Server GUI build
-server-gui/dist_new/
-server-gui-build/
-
