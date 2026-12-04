@@ -1,5 +1,4 @@
 const net = require('net')
-const os = require('os')
 const path = require('path')
 const fs = require('fs')
 const { createLogger } = require('./logger')
@@ -28,44 +27,16 @@ class UnlockIpcServer {
   }
 
   start() {
-    if (this.isRunning) {
-      logger.info('[UnlockIpcServer] 已在运行')
-      return true
-    }
+    if (this.isRunning) return true
 
-    try {
-      let started = false
-
-      // 创建 YCDesk 管道服务器
-      this.serverYCDesk = net.createServer((socket) => {
-        logger.info('[UnlockIpcServer] YCDesk 客户端已连接')
-        this.handleClient(socket)
-      })
-      this.serverYCDesk.on('error', (err) => {
-        logger.error('[UnlockIpcServer] YCDesk 服务器错误:', err)
-      })
-      this.serverYCDesk.listen(this.pipeNameYCDesk, () => {
-        logger.info('[UnlockIpcServer] YCDesk 服务器已启动，管道:', this.pipeNameYCDesk)
-      })
-
-      // 创建 RemoteDesk 管道服务器（兼容现有 DLL）
-      this.serverRemoteDesk = net.createServer((socket) => {
-        logger.info('[UnlockIpcServer] RemoteDesk 客户端已连接')
-        this.handleClient(socket)
-      })
-      this.serverRemoteDesk.on('error', (err) => {
-        logger.error('[UnlockIpcServer] RemoteDesk 服务器错误:', err)
-      })
-      this.serverRemoteDesk.listen(this.pipeNameRemoteDesk, () => {
-        logger.info('[UnlockIpcServer] RemoteDesk 服务器已启动，管道:', this.pipeNameRemoteDesk)
-      })
-
-      this.isRunning = true
-      return true
-    } catch (error) {
-      logger.error('[UnlockIpcServer] 启动失败:', error)
-      return false
-    }
+    // Node.js net.createServer does not expose a Windows named-pipe security descriptor.
+    // Do not publish credential-bearing pipes with the default DACL. The Credential
+    // Provider uses the short-lived, ACL-protected file fallback below instead.
+    this.serverYCDesk = null
+    this.serverRemoteDesk = null
+    this.isRunning = true
+    logger.info('[UnlockIpcServer] 凭据命名管道已禁用，使用受 ACL 保护的短时凭据文件')
+    return true
   }
 
   stop() {
@@ -176,61 +147,65 @@ class UnlockIpcServer {
   }
 
   setCredentials(username, password) {
-    this.storedUsername = username
-    this.storedPassword = password
-    this.hasStoredCredentials = true
-    diagLog(`setCredentials called: user=${username}`)
-    logger.info('[UnlockIpcServer] setCredentials 被调用，用户:', username)
+    if (typeof username !== 'string' || !username.trim() ||
+        typeof password !== 'string' || !password) {
+      logger.warn('[UnlockIpcServer] 拒绝无效的解锁凭据')
+      return false
+    }
+
+    const flagDir = 'C:\\ProgramData\\YCDesk'
+    const flagFile = path.join(flagDir, 'unlock_ready.flag')
+    const credFile = path.join(flagDir, 'unlock_creds.dat')
+    const credTmpFile = path.join(flagDir, `unlock_creds.${process.pid}.${Date.now()}.tmp`)
+    const usernameBuffer = Buffer.from(username, 'utf16le')
+    const passwordBuffer = Buffer.from(password, 'utf16le')
+    const credBuffer = Buffer.concat([usernameBuffer, Buffer.from([0, 0]), passwordBuffer])
 
     try {
-      const flagDir = 'C:\\ProgramData\\YCDesk'
-      if (!fs.existsSync(flagDir)) {
-        fs.mkdirSync(flagDir, { recursive: true, mode: 0o700 })
+      if (process.platform !== 'win32') {
+        logger.error('[UnlockIpcServer] 凭据文件通道仅支持 Windows')
+        return false
       }
 
-      const flagFile = path.join(flagDir, 'unlock_ready.flag')
-      fs.writeFileSync(flagFile, Date.now().toString(), { mode: 0o600 })
-      diagLog(`Flag file written: ${flagFile}`)
-      logger.info('[UnlockIpcServer] Flag file written:', flagFile)
+      fs.mkdirSync(flagDir, { recursive: true })
 
-      const credFile = path.join(flagDir, 'unlock_creds.dat')
-      const credTmpFile = path.join(flagDir, `unlock_creds.${process.pid}.${Date.now()}.tmp`)
-      const usernameBuffer = Buffer.from(username || '', 'utf16le')
-      const passwordBuffer = Buffer.from(password || '', 'utf16le')
-      const nullChar = Buffer.from([0, 0])
-      const credBuffer = Buffer.concat([usernameBuffer, nullChar, passwordBuffer])
+      // Grant access only to the current interactive user, SYSTEM (Credential Provider),
+      // and local Administrators. Any ACL failure aborts before a password is written.
+      const whoami = require('child_process').execFileSync(
+        'whoami', ['/user', '/fo', 'csv', '/nh'],
+        { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
+      )
+      const sidMatch = whoami.match(/"(S-1-5-[0-9-]+)"/)
+      if (!sidMatch) throw new Error('current_user_sid_unavailable')
+      const currentUserSid = sidMatch[1]
 
-      // 先创建空文件并施加严格 ACL（仅 SYSTEM 与 Administrators 可读写），再写入凭据并原子替换
-      fs.writeFileSync(credTmpFile, Buffer.alloc(0), { mode: 0o600 })
-      if (process.platform === 'win32') {
-        try {
-          const { execFileSync } = require('child_process')
-          execFileSync('icacls', [
-            credTmpFile,
-            '/inheritance:r',
-            '/grant:r', 'SYSTEM:(R,W)',
-            '/grant:r', 'BUILTIN\\Administrators:(R,W)'
-          ], { stdio: 'ignore' })
-        } catch (aclErr) {
-          logger.info('[UnlockIpcServer] ACL设置失败（可忽略）:', aclErr.message)
-        }
-      }
+      require('child_process').execFileSync('icacls', [
+        flagDir,
+        '/inheritance:r',
+        '/grant:r',
+        `*${currentUserSid}:(OI)(CI)F`,
+        '*S-1-5-18:(OI)(CI)F',
+        '*S-1-5-32-544:(OI)(CI)F'
+      ], { stdio: 'ignore', windowsHide: true })
 
-      fs.writeFileSync(credTmpFile, credBuffer, { mode: 0o600 })
+      // Create the temporary file inside the protected directory so it inherits
+      // the verified DACL. Do not continue if file creation or ACL setup fails.
+      fs.writeFileSync(credTmpFile, credBuffer, { flag: 'wx', mode: 0o600 })
       fs.renameSync(credTmpFile, credFile)
-
+      fs.writeFileSync(flagFile, Date.now().toString(), { mode: 0o600 })
+      logger.info('[UnlockIpcServer] 已写入受 ACL 保护的短时解锁凭据')
+      return true
+    } catch (error) {
+      try { if (fs.existsSync(credTmpFile)) fs.unlinkSync(credTmpFile) } catch (_) {}
+      try { if (fs.existsSync(flagFile)) fs.unlinkSync(flagFile) } catch (_) {}
+      try { if (fs.existsSync(credFile)) fs.unlinkSync(credFile) } catch (_) {}
+      logger.error('[UnlockIpcServer] 写入受保护凭据失败；已拒绝解锁请求')
+      return false
+    } finally {
       usernameBuffer.fill(0)
       passwordBuffer.fill(0)
       credBuffer.fill(0)
-
-      diagLog(`Creds file written: ${credFile}`)
-      logger.info('[UnlockIpcServer] Credentials file written:', credFile)
-    } catch (e) {
-      diagLog(`Failed to write credential files: ${e.message}`)
-      logger.error('[UnlockIpcServer] Failed to write credential files:', e.message)
     }
-
-    return true
   }
 
   clearCredentials() {
