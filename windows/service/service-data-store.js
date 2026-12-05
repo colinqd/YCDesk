@@ -11,7 +11,7 @@ const SHARED_DATA_DIRECTORY = path.join(canonicalProgramData, 'YCDesk')
 const SYSTEM_ROOT = systemRoot
 const icaclsPath = path.join(SYSTEM_ROOT, 'System32', 'icacls.exe')
 const whoamiPath = path.join(SYSTEM_ROOT, 'System32', 'whoami.exe')
-const MANAGED_FILES = ['device-id', 'auto-connect.json', 'service-auth.dat', 'service-daemon.log']
+const MANAGED_FILES = ['device-id', 'auto-connect.json', 'service-auth.dat', 'service-pipe-auth.dat', 'service-daemon.log']
 let sharedDataReady = false
 
 function assertCanonicalProgramData() {
