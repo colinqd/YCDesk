@@ -1,6 +1,7 @@
 const path = require('path')
 const fs = require('fs')
 const { createLogger } = require('./logger')
+const { execFileSync } = require('child_process')
 
 const logger = createLogger()
 
@@ -16,9 +17,11 @@ function protectCredentialBuffer(plainBuffer) {
     "  [Console]::Out.Write([Convert]::ToBase64String($protected))",
     "} finally {",
     "  [Array]::Clear($plain, 0, $plain.Length)",
+    "  $buffer = $memory.GetBuffer()",
+    "  [Array]::Clear($buffer, 0, $buffer.Length)",
     "  $memory.Dispose()",
     "}"
-  ].join("; ");
+  ].join("\n");
 
   const encoded = execFileSync('powershell.exe', [
     '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
@@ -100,7 +103,7 @@ class UnlockIpcServer {
 
       // Grant access only to the current interactive user, SYSTEM (Credential Provider),
       // and local Administrators. Any ACL failure aborts before a password is written.
-      const whoami = require('child_process').execFileSync(
+      const whoami = execFileSync(
         'whoami', ['/user', '/fo', 'csv', '/nh'],
         { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
       )
