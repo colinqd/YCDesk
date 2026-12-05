@@ -1,7 +1,8 @@
 const { ipcMain } = require('electron')
 
-function register(safeHandler, logFn, testUnlockLogger, getServiceIntegration, SERVICE_STATE, inputHandler) {
-  ipcMain.handle('service:testUnlock', safeHandler(async (event, password = '') => {
+function register(safeHandler, logFn, testUnlockLogger, getServiceIntegration, SERVICE_STATE, inputHandler, ipcMainOverride) {
+  const ipc = ipcMainOverride || ipcMain
+  ipc.handle('service:testUnlock', safeHandler(async (event, password = '') => {
     testUnlockLogger.clear()
     testUnlockLogger.info('========== [测试解锁] 开始 ==========')
     testUnlockLogger.info(`密码长度: ${password.length}`)
@@ -203,7 +204,7 @@ function register(safeHandler, logFn, testUnlockLogger, getServiceIntegration, S
     return result
   }, 'service:testUnlock'))
 
-  ipcMain.handle('service:getTestUnlockLog', safeHandler(() => {
+  ipc.handle('service:getTestUnlockLog', safeHandler(() => {
     return {
       success: true,
       logPath: testUnlockLogger.getLogPath(),
@@ -211,7 +212,7 @@ function register(safeHandler, logFn, testUnlockLogger, getServiceIntegration, S
     }
   }, 'service:getTestUnlockLog'))
 
-  ipcMain.handle('service:runFullUnlockTest', safeHandler(async (event, testPassword = '') => {
+  ipc.handle('service:runFullUnlockTest', safeHandler(async (event, testPassword = '') => {
     logFn('info', '========== [完整测试] IPC 处理器被调用 ==========')
 
     const testResults = {
