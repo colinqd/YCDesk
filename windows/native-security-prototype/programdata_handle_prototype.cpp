@@ -266,11 +266,25 @@ int RunSelfTest() {
     if (result == 0) {
       UniqueHandle initial = OpenRelativeFile(directory.get(), L"initial.tmp", fileAccess,
           FILE_CREATE, rawDescriptor);
-      if (!initial || initial.get() == INVALID_HANDLE_VALUE ||
-          !WriteAll(initial.get(), "OLD!", 4) || !FlushFileBuffers(initial.get()) ||
-          !VerifyProtectedAcl(initial.get(), userSid, userSid) ||
-          !IsRegularNonReparseFile(initial.get()) ||
-          !RenameWithinDirectory(initial.get(), directory.get(), L"state.dat")) result = 16;
+      if (!initial || initial.get() == INVALID_HANDLE_VALUE) {
+        std::wcerr << L"Initial relative file create failed, error=" << GetLastError() << L"\n";
+        result = 16;
+      } else if (!WriteAll(initial.get(), "OLD!", 4)) {
+        std::wcerr << ErrorText(L"WriteAll(initial)") << L"\n";
+        result = 16;
+      } else if (!FlushFileBuffers(initial.get())) {
+        std::wcerr << ErrorText(L"FlushFileBuffers(initial)") << L"\n";
+        result = 16;
+      } else if (!VerifyProtectedAcl(initial.get(), userSid, userSid)) {
+        std::wcerr << L"Initial file ACL/owner validation failed\n";
+        result = 16;
+      } else if (!IsRegularNonReparseFile(initial.get())) {
+        std::wcerr << L"Initial file type/link validation failed\n";
+        result = 16;
+      } else if (!RenameWithinDirectory(initial.get(), directory.get(), L"state.dat")) {
+        std::wcerr << ErrorText(L"RenameWithinDirectory(initial)") << L"\n";
+        result = 16;
+      }
     }
     if (result == 0) {
       UniqueHandle replacement = OpenRelativeFile(directory.get(), L"replacement.tmp", fileAccess,
