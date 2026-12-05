@@ -1,0 +1,224 @@
+# Windows Native Security Helper Integration Design
+
+Status: **design only; no production helper integration is implemented by this document.**
+
+This document turns the Phase 1.5 prototypes into a concrete integration proposal. It does not authorize replacing the current Node.js named-pipe server or pathname-based ProgramData access until the release gates below are met.
+
+## 1. Current execution model and unresolved boundaries
+
+The current Windows service daemon is a Node.js process hosted as `YCDeskService` under LocalSystem in Session 0. It currently:
+
+- Creates `YCDeskServiceControl` with Node.js `net.createServer()`; the API does not provide a creation-time Windows pipe DACL.
+- Authenticates clients after connection with HMAC-SHA256, but this does not prevent an unauthorized local process from opening the pipe and consuming connection resources.
+- Reads and writes managed files below `%ProgramData%\\YCDesk` through Node.js pathname operations. The existing `lstat`-then-open sequences remain vulnerable to path replacement between validation and use.
+- Uses a Node session monitor to detect logon/logoff transitions. Its current `handleUserLogon()` calls `child_process.exec()` from the LocalSystem service process; a child launched this way inherits the service's Session 0 context and is not a valid mechanism for starting the Electron UI in the user's interactive session. This launch path must be replaced or independently proven before claiming interactive-session launch works.
+
+The LocalSystem identity check and HMAC/pending-client limits are useful controls, but they do not close either OS-level boundary.
+
+## 2. Target process topology
+
+Keep the Node.js service daemon as the application orchestrator. Add one signed, machine-installed native helper process launched by the LocalSystem daemon:
+
+```text
+Windows SCM
+  └─ YCDeskService (Node.js, LocalSystem, Session 0)
+       ├─ signaling client / session monitor / application logic
+       └─ YCDeskNativeBroker.exe (native helper, LocalSystem)
+            ├─ owns all YCDesk service-control named-pipe instances
+            ├─ validates client token, logon SID and session ID
+            ├─ performs the pipe HMAC/framing boundary
+            └─ owns handle-based ProgramData operations
+```
+
+The helper must be installed beneath the already-validated machine-wide service application directory, not a user-writable directory, temporary directory, current working directory, or PATH-resolved location. The installer must verify the helper's Authenticode signature and expected publisher before the service starts it. The helper path must be canonicalized and checked against the trusted installation root.
+
+The helper is a child of the existing LocalSystem service, not a second independently registered Windows service in the first integration iteration. This avoids adding another SCM lifecycle and recovery policy before the IPC contract is proven. The helper must inherit only the explicitly intended standard handles. Confirm the actual Node/libuv Windows handle-inheritance behavior with a dedicated test; if it cannot provide the required handle allowlist, introduce a minimal native launcher rather than broadening handle inheritance.
+
+## 3. Native helper startup and stdio contract
+
+Use a private parent/child byte stream for helper control. No renderer, ordinary user process, or arbitrary local process may open this channel.
+
+Startup sequence:
+
+1. Node resolves the helper under the trusted installation root and verifies the expected file/signature.
+2. Node launches the helper with stdin/stdout pipes only; stderr is captured as a bounded diagnostic stream. No secrets are placed in command-line arguments or environment variables.
+3. The helper validates its own executable location, confirms its token is LocalSystem, initializes the ProgramData directory handle, loads the pipe key, and creates the required pipe endpoint(s).
+4. The helper sends a bounded `READY` frame containing protocol version, helper build version, supported capabilities, and a fresh process-instance identifier.
+5. Node validates the exact schema/version and only then marks the native boundary available.
+6. Any startup failure, invalid frame, timeout, helper exit, or version mismatch leaves the OS boundary unavailable. Node must not start the legacy Node-created pipe as a fallback.
+
+Use a versioned binary envelope:
+
+| Field | Size | Rule |
+|---|---:|---|
+| Frame length | 4 bytes | Unsigned little-endian; maximum 64 KiB |
+| Protocol version | 2 bytes | Exact supported version |
+| Message type | 2 bytes | Fixed enum; unknown values rejected |
+| Request ID | 4 bytes | Correlation ID; zero reserved for unsolicited events |
+| Payload | Remaining | Strict UTF-8 JSON or a documented bounded binary schema |
+
+Reject short frames, oversized frames, trailing bytes, duplicate JSON keys, unknown fields where the schema is closed, invalid UTF-8, invalid message types, and out-of-range values before dispatch. Use bounded queues and explicit backpressure in both directions. A full queue is a protocol error or a controlled retry condition, never an unbounded allocation.
+
+The helper must not expose a generic command runner, arbitrary filesystem path, arbitrary registry path, or unrestricted process-launch operation.
+
+## 4. Named Pipe ownership and session identity
+
+### 4.0 Existing session-monitor limitation
+
+The Node `session-monitor.js` polls `query session` every five seconds for application lifecycle coordination. The Phase 1.5 follow-up now emits logoff when an active session disappears from the query result, treats an active Session ID whose username changes as an old-identity logoff followed by a new-identity logon, handles disconnected-to-active transitions, and retains the previous snapshot when the query command fails. Its parser uses the reported column positions instead of assuming a fixed number of whitespace separators. Regression tests cover those transitions.
+
+This remains a best-effort lifecycle monitor: `query session` text output is not a security token, does not provide an Authentication LUID, and can be transient or localized. Its callbacks may coordinate application state, but the current service callback's `child_process.exec()` does not switch the child into the target interactive session; Session 0 isolation means it must not be treated as a working interactive UI launcher. A separate, token-bound launch path (for example, a narrowly scoped WTS session-token flow with explicit desktop/environment handling) needs its own design and tests. The native helper must not use these callbacks as its source of truth for security authorization. It must enumerate Windows sessions and derive identity from session tokens itself, including User SID, Logon SID, Session ID, and Authentication LUID. The Node monitor is not an authorization authority and must never directly grant or revoke a pipe DACL.
+
+### 4.1 Pipe ACL
+
+Only the helper creates the named pipe. Every instance is created with an explicit protected DACL at creation time and `PIPE_REJECT_REMOTE_CLIENTS`. Do not create a permissive pipe and tighten its DACL afterward.
+
+Minimum principals:
+
+- LocalSystem: required service management access.
+- The explicitly authorized interactive logon SID: only the client access required by the protocol.
+
+Do not grant `Everyone`, `Authenticated Users`, `INTERACTIVE`, or `ANONYMOUS LOGON`. Add Administrators only if a separately documented operational need is demonstrated. Inspect the resulting DACL and fail startup if any unexpected ACE, ACE inheritance flag, or broad principal is present.
+
+### 4.2 Session discovery
+
+The service runs in Session 0 and must never use its own SYSTEM token as the expected interactive identity.
+
+The helper should use the Windows Terminal Services APIs to enumerate eligible sessions and obtain the corresponding user token through the LocalSystem-only session-token path. The token-query path requires the documented LocalSystem/`SeTcbPrivilege` conditions: enable `SE_TCB_NAME` only for the narrow token-query operation, verify the privilege is actually present, and restore the prior privilege state immediately afterward. If the privilege or token query is unavailable, fail closed rather than substituting the service token. For each eligible session, extract and retain:
+
+- Token user SID.
+- The unique logon SID from token groups marked `SE_GROUP_LOGON_ID`.
+- Token session ID.
+- Authentication LUID from `TokenStatistics`.
+
+Reject a missing or ambiguous logon SID, SYSTEM as the interactive user, a token/session mismatch, a disconnected session outside the explicit policy, or any API failure. Revalidate the session token when the session lifecycle changes; do not retain a stale authorization after logoff or user switch.
+
+The product must explicitly choose its concurrency policy before implementation:
+
+- **Single authorized interactive session:** expose one pipe endpoint and revoke it on logoff/session switch; or
+- **Multiple simultaneous sessions:** create a distinct pipe instance/name and DACL for each authorized logon SID/session, with isolated client state and per-session lifecycle.
+
+Do not solve multi-session requirements by adding a broad group ACE. The initial implementation should follow the product's confirmed session policy; until that policy is decided, multi-session behavior is a release blocker rather than an inferred default.
+
+### 4.3 Client verification
+
+After connection, the helper must:
+
+1. Obtain the client PID using `GetNamedPipeClientProcessId`.
+2. Obtain the pipe client's session ID and compare it with the endpoint's expected session.
+3. Impersonate the pipe client only for the minimum token inspection.
+4. Compare the token user SID, logon SID, and session ID against the endpoint's expected identity.
+5. Revert impersonation immediately and check the `RevertToSelf` result explicitly.
+6. If revert fails, terminate the helper; it must never continue processing under the client identity.
+7. Bind the verified connection to the process handle and reject a process/session identity change.
+
+PID or executable path alone is not authorization. Do not request token delegation. The existing independent 256-bit pipe key remains a second authentication layer; it must never be derived from or replaced by the signaling token. Use fresh nonces, constant-time HMAC comparison, replay protection, bounded authentication time, and bounded pending/authenticated client counts.
+
+## 5. Helper-to-Node application protocol
+
+Preserve the existing Electron-to-service wire protocol initially so that the client does not need a simultaneous migration. The helper owns the OS pipe and validates the existing HMAC handshake and binary frame structure before translating requests into the private stdio protocol.
+
+Initial allowed operations only:
+
+| Direction | Operation | Payload |
+|---|---|---|
+| Electron → Helper | `get-device-id` | No payload |
+| Electron → Helper | `set-device-id` | Validated 6–16 character alphanumeric ID |
+| Electron → Helper | `get-auto-connect-config` | No payload |
+| Electron → Helper | `set-auto-connect-config` | Closed config schema; bounded to 64 KiB |
+| Helper → Node | `get-signaling-status` | No caller-controlled fields |
+| Helper → Node | `notify-webrtc-ready` | Fixed enum / bounded metadata only |
+| Node → Helper | `read-config` / `write-config-atomic` | Fixed managed-name enum and bounded data |
+| Node → Helper | `append-service-log` | Bounded log record; no path |
+| Node → Helper | `read-signaling-token-blob` | Fixed encrypted blob only |
+| Node → Helper | `publish-signaling-status` | Closed schema of connection state fields |
+| Node → Helper | `notify-incoming-connection` | Validated device identifier |
+| Node → Helper | `shutdown` | No payload |
+
+The helper may serve the two Electron configuration commands directly from its ProgramData broker. The Node service uses the private stdio operations for its own configuration reads and service-log appends. The Electron main process must stop calling `serviceDataStore.readText()` / `writeTextAtomic()` for shared ProgramData files after cutover; `ipc-device.js` and `ipc-auto-connect.js` must use the authenticated service-control API instead. User-profile legacy migration may read its old per-user file, but the migrated value must be written through the fixed helper operation.
+
+The service daemon currently reads `device-id` and `auto-connect.json`, and appends `service-daemon.log`. The Electron main process currently reads/writes `device-id` and `auto-connect.json`. The service's `auth-token-store.js` currently reads `service-auth.dat` and `service-pipe-auth.dat` by pathname before DPAPI decryption. All these shared ProgramData callers must be migrated; no parallel pathname-based reader/writer may remain after cutover.
+
+The helper retains the pipe key in its own memory and never returns it to Node or renderer. It reads and decrypts `service-pipe-auth.dat` itself. Node may receive only the encrypted `service-auth.dat` bytes because the Node signaling client needs the signaling token for its outbound connection; DPAPI decryption remains a separate, narrowly scoped operation and the plaintext token must never be confused with the pipe key.
+
+Responses must correlate to request IDs. Unknown commands, unexpected fields, duplicate IDs, invalid state transitions, or messages from an unavailable session are rejected. The helper must not let a pipe client select a Node method name or forward an arbitrary command string.
+
+The Node service must validate helper messages again. The helper must validate Node messages too; a compromised or malformed parent message must not become an arbitrary client notification.
+
+## 6. ProgramData broker contract
+
+The helper opens `%ProgramData%\\YCDesk` once and validates the directory handle. It retains the trusted handle for its lifetime and performs managed operations relative to that handle. The helper must not accept caller-supplied absolute paths.
+
+Initial operation allowlist:
+
+| Operation | Allowed names / limits | Behavior |
+|---|---|---|
+| `read-config` | `device-id`, `auto-connect.json`; bounded to 64 KiB | Open relative, validate same handle, read exact bounded content |
+| `write-config-atomic` | Same names; bounded payload | Create-new temp in same directory, restrictive DACL, write/flush/validate, handle-relative atomic replace |
+| `append-service-log` | Fixed log name; max 8 KiB per record | Open/validate once, append through the validated handle; bounded total size/rotation policy |
+| `read-auth-blob` | Fixed encrypted blob names only | Return encrypted bytes only where Node needs them; never accept a path |
+| `shutdown` | No payload | Close handles and exit cleanly |
+
+The final operation list must be reconciled with every current caller before implementation. The current `Provision-AuthToken.ps1` also writes `service-auth.dat` and `service-pipe-auth.dat` directly. Replace that path-based provisioning write with a signed native provisioning mode/CLI that accepts the token only through stdin, generates the independent pipe key internally, protects the blobs with DPAPI LocalMachine scope, and creates/replaces only those two fixed names through verified directory-relative handles. It must require an elevated administrator context, enforce the exact file ACL, and never print or place plaintext secrets in arguments, environment variables, or logs. The same native provisioning mode must create or validate `%ProgramData%\\YCDesk` from a trusted parent-directory handle and apply the exact directory DACL. The installer must stop using `serviceDataStore.ensureSharedDataDirectory()` / `icacls` as the production security boundary; Node's path-based `serviceDataStore` must be removed from the privileged runtime after migration. Do not add a generic `read-file`, `write-file`, `delete-file`, or path parameter.
+
+For every opened file, validate on the opened handle: object type, reparse tag, owner, protected DACL, exact ACE set, hard-link count, file identity, and size bound. Perform the operation through that same handle. Reject symlink, junction, mount point, other reparse tags, unexpected hard links, and identity changes. For atomic replacement, preserve the previous valid file on any pre-commit failure and never use delete-then-rename.
+
+### 6.1 Existing-code migration map
+
+| Existing component | Current responsibility | Required target change |
+|---|---|---|
+| `windows/service/service-data-store.js` | Path-based shared-directory setup, read/write, and append | Replace production filesystem operations with a narrow helper client; no pathname fallback |
+| `windows/service/auth-token-store.js` | Reads both DPAPI blobs by pathname and decrypts them | Obtain the signaling-token blob through the helper; helper alone loads/retains the pipe key |
+| `windows/service/service-daemon.js` | Reads shared config and appends service logs | Start/handshake with helper; use private stdio operations for config/log access |
+| `windows/service/pipe-server.js` | Node `net.createServer()` named pipe with post-connect HMAC | Remove from production startup; native helper owns pipe creation, DACL, client identity, HMAC, and framing |
+| `windows/src/main/ipc/ipc-device.js` | Reads/writes shared `device-id` | Use fixed service-control commands; retain legacy per-user migration as read-only input |
+| `windows/src/main/ipc/ipc-auto-connect.js` | Reads/writes shared `auto-connect.json` | Use fixed service-control commands; retain legacy per-user migration as read-only input |
+| `windows/service/Provision-AuthToken.ps1` | Writes DPAPI blobs directly by path | Delegate to signed native provisioning mode over stdin |
+| `windows/service/install.js` / `elevate-cli.js` | Creates/ACLs ProgramData and installs service | Invoke the native provisioning/setup mode and verify its result; do not use Node pathname operations as the trust boundary |
+
+The migration must be atomic at the release level: the helper, Node client, Electron IPC callers, provisioning tool, and installer must agree on one protocol version. Do not ship a partial migration where the helper is present but any privileged runtime path still starts the legacy Node pipe or directly accesses managed ProgramData files.
+
+The current prototype uses undocumented `NtCreateFile` / `NtSetInformationFile` entry points. Before production use, compare a documented Win32 implementation with the native handle-relative approach, record supported Windows versions, and obtain a security review of the native API structures and rename semantics. Do not treat prototype success as proof of power-loss durability.
+
+## 7. Failure, restart, and rollback behavior
+
+- Helper unavailable at service startup: service reports the local control boundary unavailable; no legacy Node pipe is started.
+- Helper exits unexpectedly: Node closes its stdio endpoints, marks all helper-backed operations unavailable, and terminates stale client sessions. Restart may use bounded backoff.
+- Helper restarts: create a new process-instance ID; reject frames from the previous instance and require clients to reconnect and reauthenticate.
+- Node exits: helper closes all pipe instances and exits when its parent handle signals termination.
+- Malformed stdio frame or protocol mismatch: close the channel and fail closed; do not attempt a permissive compatibility fallback.
+- Session logoff/user switch: revoke that session's endpoint and close its clients before authorizing a new logon SID.
+- Upgrade/rollback: ship Node and helper as one versioned unit. Rollback is allowed only to a package that contains a compatible helper; never roll back to a Node version that silently recreates the legacy pipe.
+
+## 8. Required integration tests
+
+Before replacing the current implementation, test on supported Windows VMs and a real target machine:
+
+1. Helper starts only from the trusted installation path and expected signer.
+2. Only intended stdio handles are inherited; unrelated inheritable handles are not exposed.
+3. LocalSystem service launches helper and validates its READY protocol.
+4. Authorized interactive session connects; a different local user/logon SID receives access denied.
+5. User switch, logoff, fast-user-switching, RDP connect/disconnect, and session ID reuse revoke stale access.
+6. Remote SMB clients are rejected.
+7. Pipe DACL has no broad ACEs and no unexpected ACE flags.
+8. Invalid HMAC, replay, oversized frame, malformed stdio message, slow client, and queue exhaustion fail closed.
+9. Helper crash, Node crash, restart, and upgrade do not start the legacy pipe.
+10. ProgramData symlink, junction, mount-point, hard-link, directory replacement, and concurrent rename races do not redirect operations.
+11. Failed atomic replacement preserves the old valid file.
+12. Credential provisioning, signaling authentication, logging, and Electron reconnect behavior work end-to-end under the actual LocalSystem and interactive user contexts.
+
+CI unit tests are necessary but insufficient. Record the Windows build number, service account, session type, test user identities, helper signature, and test logs for each VM/runtime validation.
+
+## 9. Implementation gates
+
+Do not begin production integration until all of the following are closed:
+
+- Confirm single-session versus multi-session product policy.
+- Confirm Node/libuv stdio handle inheritance is sufficiently constrained or add a native launcher.
+- Complete junction, mount-point, and concurrent replacement adversarial tests in the ProgramData prototype.
+- Validate the helper startup path, signature policy, and service recovery behavior.
+- Review the existing ProgramData file callers and approve the exact broker operation allowlist.
+- Complete real Windows LocalSystem/session tests.\n- Design and validate a secure interactive-session Electron launch mechanism; do not rely on `child_process.exec()` from Session 0.
+- Approve a rollback plan that never re-enables the legacy pipe implicitly.
+
+Until then, PR #12 remains blocked on the OS-level pipe DACL and ProgramData handle boundary. PR #14 remains a design/prototype PR and must stay Draft.
