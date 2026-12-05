@@ -58,8 +58,7 @@ function loadAuthToken(runExecFileSync = execFileSync) {
     }
     return plaintext.toString('utf8')
   } catch (error) {
-    if (error.code === 'ENOENT') return null
-    throw new Error('service_auth_token_unavailable')
+    return null
   } finally {
     if (encrypted) encrypted.fill(0)
     if (plaintext) plaintext.fill(0)
