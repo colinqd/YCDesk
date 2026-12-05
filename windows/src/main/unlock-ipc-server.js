@@ -5,6 +5,10 @@ const { execFileSync } = require('child_process')
 
 const logger = createLogger()
 
+const windowsSystemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
+const windowsPowerShellPath = path.join(windowsSystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+const windowsWhoamiPath = path.join(windowsSystemRoot, 'System32', 'whoami.exe')
+
 function applyCredentialDirectoryAcl(directoryPath, currentUserSid, runExecFileSync = execFileSync) {
   if (typeof directoryPath !== 'string' || !directoryPath ||
       typeof currentUserSid !== 'string' || !/^S-1-5-[0-9-]+$/.test(currentUserSid)) {
@@ -37,7 +41,7 @@ function applyCredentialDirectoryAcl(directoryPath, currentUserSid, runExecFileS
     "foreach ($rule in $verified.Access) { if ($rule.AccessControlType -ne $allow -or $rule.FileSystemRights -ne $rights -or $rule.InheritanceFlags -ne $inherit -or $rule.PropagationFlags -ne $propagation) { throw 'credential_directory_acl_rule_mismatch' } }"
   ].join("\n");
 
-  runExecFileSync('powershell.exe', [
+  runExecFileSync(windowsPowerShellPath, [
     '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
   ], {
     env: {
@@ -153,7 +157,7 @@ class UnlockIpcServer {
       // Grant access only to the current interactive user, SYSTEM (Credential Provider),
       // and local Administrators. Any ACL failure aborts before a password is written.
       const whoami = execFileSync(
-        'whoami', ['/user', '/fo', 'csv', '/nh'],
+        windowsWhoamiPath, ['/user', '/fo', 'csv', '/nh'],
         { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
       )
       const sidMatch = whoami.match(/"(S-1-5-[0-9-]+)"/)
