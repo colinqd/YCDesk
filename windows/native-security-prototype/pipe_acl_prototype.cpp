@@ -91,7 +91,10 @@ bool VerifyPipeDacl(HANDLE pipe, const std::wstring& expectedLogonSid) {
   SECURITY_DESCRIPTOR_CONTROL control = 0;
   DWORD revision = 0;
   if (!GetSecurityDescriptorControl(rawDescriptor, &control, &revision) ||
-      (control & SE_DACL_PROTECTED) == 0 || revision != SECURITY_DESCRIPTOR_REVISION || dacl->AceCount != 2) return false;
+      revision != SECURITY_DESCRIPTOR_REVISION ||
+      (control & SE_DACL_PRESENT) == 0 ||
+      (control & SE_DACL_PROTECTED) == 0 ||
+      (control & SE_DACL_DEFAULTED) != 0 || dacl->AceCount != 2) return false;
 
   BYTE systemSidBuffer[SECURITY_MAX_SID_SIZE]{};
   DWORD systemSidSize = sizeof(systemSidBuffer);
@@ -102,7 +105,7 @@ bool VerifyPipeDacl(HANDLE pipe, const std::wstring& expectedLogonSid) {
     void* rawAce = nullptr;
     if (!GetAce(dacl, i, &rawAce)) return false;
     const auto* header = static_cast<const ACE_HEADER*>(rawAce);
-    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) return false;
+    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0) return false;
     const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(rawAce);
     PSID aceSid = const_cast<DWORD*>(&ace->SidStart);
     if (!IsValidSid(aceSid)) return false;
