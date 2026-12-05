@@ -17,6 +17,7 @@ class SessionMonitor {
     this._pollTimer = null
     this._lastSessions = new Map()
     this._isRunning = false
+    this._execSync = options.execSync || execSync
   }
 
   start() {
@@ -39,7 +40,7 @@ class SessionMonitor {
   _pollSessions() {
     let sessions
     try {
-      const output = execSync('query session', { encoding: 'utf8', timeout: 5000 })
+      const output = this._execSync('query session', { encoding: 'utf8', timeout: 5000 })
       sessions = this._parseSessionOutput(output)
     } catch (error) {
       // 查询失败时保留上一份快照，避免把临时权限/命令错误误判为全员注销。
