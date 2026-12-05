@@ -11,7 +11,7 @@ The current Windows service daemon is a Node.js process hosted as `YCDeskService
 - Creates `YCDeskServiceControl` with Node.js `net.createServer()`; the API does not provide a creation-time Windows pipe DACL.
 - Authenticates clients after connection with HMAC-SHA256, but this does not prevent an unauthorized local process from opening the pipe and consuming connection resources.
 - Reads and writes managed files below `%ProgramData%\\YCDesk` through Node.js pathname operations. The existing `lstat`-then-open sequences remain vulnerable to path replacement between validation and use.
-- Uses a service session monitor and starts the Electron client in an interactive session.
+- Uses a Node session monitor to detect logon/logoff transitions. Its current `handleUserLogon()` calls `child_process.exec()` from the LocalSystem service process; a child launched this way inherits the service's Session 0 context and is not a valid mechanism for starting the Electron UI in the user's interactive session. This launch path must be replaced or independently proven before claiming interactive-session launch works.
 
 The LocalSystem identity check and HMAC/pending-client limits are useful controls, but they do not close either OS-level boundary.
 
@@ -67,7 +67,7 @@ The helper must not expose a generic command runner, arbitrary filesystem path, 
 
 The Node `session-monitor.js` polls `query session` every five seconds for application lifecycle coordination. The Phase 1.5 follow-up now emits logoff when an active session disappears from the query result, treats an active Session ID whose username changes as an old-identity logoff followed by a new-identity logon, handles disconnected-to-active transitions, and retains the previous snapshot when the query command fails. Its parser uses the reported column positions instead of assuming a fixed number of whitespace separators. Regression tests cover those transitions.
 
-This remains a best-effort UX/launch monitor: `query session` text output is not a security token, does not provide an Authentication LUID, and can be transient or localized. The native helper must not use these callbacks as its source of truth for security authorization. It must enumerate Windows sessions and derive identity from session tokens itself, including User SID, Logon SID, Session ID, and Authentication LUID. The Node monitor is not an authorization authority and must never directly grant or revoke a pipe DACL.
+This remains a best-effort lifecycle monitor: `query session` text output is not a security token, does not provide an Authentication LUID, and can be transient or localized. Its callbacks may coordinate application state, but the current service callback's `child_process.exec()` does not switch the child into the target interactive session; Session 0 isolation means it must not be treated as a working interactive UI launcher. A separate, token-bound launch path (for example, a narrowly scoped WTS session-token flow with explicit desktop/environment handling) needs its own design and tests. The native helper must not use these callbacks as its source of truth for security authorization. It must enumerate Windows sessions and derive identity from session tokens itself, including User SID, Logon SID, Session ID, and Authentication LUID. The Node monitor is not an authorization authority and must never directly grant or revoke a pipe DACL.
 
 ### 4.1 Pipe ACL
 
@@ -218,7 +218,7 @@ Do not begin production integration until all of the following are closed:
 - Complete junction, mount-point, and concurrent replacement adversarial tests in the ProgramData prototype.
 - Validate the helper startup path, signature policy, and service recovery behavior.
 - Review the existing ProgramData file callers and approve the exact broker operation allowlist.
-- Complete real Windows LocalSystem/session tests.
+- Complete real Windows LocalSystem/session tests.\n- Design and validate a secure interactive-session Electron launch mechanism; do not rely on `child_process.exec()` from Session 0.
 - Approve a rollback plan that never re-enables the legacy pipe implicitly.
 
 Until then, PR #12 remains blocked on the OS-level pipe DACL and ProgramData handle boundary. PR #14 remains a design/prototype PR and must stay Draft.
