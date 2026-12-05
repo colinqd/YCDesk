@@ -32,7 +32,7 @@ The second isolated executable, ycdesk-programdata-prototype.exe, exercises a se
 - opens child files relative to that already-validated directory handle through NtCreateFile, with a restricted single-component filename and FILE_OPEN_REPARSE_POINT;
 - validates file attributes, owner, DACL, and link count on the opened handle;
 - writes and flushes through the same handle, then atomically replaces a destination through ntdll!NtSetInformationFile(FileRenameInformation), using the trusted directory handle as the rename root. The prototype uses this native API because the Win32 SetFileInformationByHandle(FileRenameInfo) path returned ERROR_INVALID_PARAMETER for the non-null RootDirectory form in the Windows CI environment; this behavior is recorded as a compatibility finding, not generalized to every Windows build.
-- reads the replacement through that same open handle and detects a hard-link count greater than one.
+- reads the replacement through that same open handle detects a hard-link count greater than one, rejects a symbolic-link reparse point when the runner permits symlink creation, and renames the trusted directory while keeping its handle open to prove that a replacement at the old pathname does not redirect a handle-relative child create.
 
 This remains a test harness using a temporary directory under the current Windows account. It does not yet exercise the actual %ProgramData%\YCDesk directory, service-account ownership, symlink/junction/mount-point races, concurrent directory replacement, crash injection, or all supported Windows builds. It is not integrated into the Node service and is not evidence that the existing Node pathname-based access is safe.
 
