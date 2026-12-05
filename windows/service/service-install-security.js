@@ -11,6 +11,7 @@ const REQUIRED_SERVICE_FILES = [
   'service-data-store.js',
   'auth-token-store.js',
   'pipe-auth.js',
+  'service-install-security.js',
   'Provision-AuthToken.ps1'
 ]
 
