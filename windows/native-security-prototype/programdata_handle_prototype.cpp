@@ -100,7 +100,9 @@ bool VerifyProtectedAcl(HANDLE handle, const std::wstring& expectedOwnerSid,
   DWORD revision = 0;
   if (!GetSecurityDescriptorControl(rawDescriptor, &control, &revision) ||
       revision != SECURITY_DESCRIPTOR_REVISION ||
-      (control & SE_DACL_PROTECTED) == 0 || dacl->AceCount != 3) {
+      (control & SE_DACL_PRESENT) == 0 ||
+      (control & SE_DACL_PROTECTED) == 0 ||
+      (control & SE_DACL_DEFAULTED) != 0 || dacl->AceCount != 3) {
     std::wcerr << L"Unexpected DACL control/ACE count: control=" << control
                << L" revision=" << revision << L" ACEs=" << dacl->AceCount << L"\n";
     return false;
@@ -120,7 +122,10 @@ bool VerifyProtectedAcl(HANDLE handle, const std::wstring& expectedOwnerSid,
     void* rawAce = nullptr;
     if (!GetAce(dacl, i, &rawAce)) return false;
     const auto* header = static_cast<const ACE_HEADER*>(rawAce);
-    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) return false;
+    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0) {
+      std::wcerr << L"Unexpected ProgramData ACE type or inheritance flags\n";
+      return false;
+    }
     const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(rawAce);
     PSID aceSid = const_cast<DWORD*>(&ace->SidStart);
     if (!IsValidSid(aceSid) || ace->Mask != FILE_ALL_ACCESS) {
