@@ -211,7 +211,7 @@ function register(safeHandler, logFn, testUnlockLogger, getServiceIntegration, S
     }
   }, 'service:getTestUnlockLog'))
 
-  ipcMain.handle('service:runFullUnlockTest', async (event, testPassword = '') => {
+  ipcMain.handle('service:runFullUnlockTest', safeHandler(async (event, testPassword = '') => {
     logFn('info', '========== [完整测试] IPC 处理器被调用 ==========')
 
     const testResults = {
@@ -451,7 +451,7 @@ function register(safeHandler, logFn, testUnlockLogger, getServiceIntegration, S
         logContent: testUnlockLogger && typeof testUnlockLogger.read === 'function' ? testUnlockLogger.read() : ''
       }
     }
-  })
+  }, 'service:runFullUnlockTest'))
 }
 
 module.exports = { register }
