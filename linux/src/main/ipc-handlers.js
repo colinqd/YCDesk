@@ -71,7 +71,7 @@ function init(deviceIdParam, loggerParam) {
   signalingServer.init(deviceId, logger)
   ipcMain.handle('get-signaling-auth-token', async (event) => {
     const mainWindow = getMainWindow()
-    if (!mainWindow || event.sender !== mainWindow.webContents) {
+    if (!mainWindow || mainWindow.isDestroyed?.() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
       return { success: false, error: '未授权的信令凭据访问' }
     }
     const token = process.env.YC_DESK_AUTH_TOKEN || ''
@@ -98,7 +98,7 @@ function init(deviceIdParam, loggerParam) {
   })
   ipcWindowMsg.register(safeIpcHandler, getRemoteWindow, getMainWindow, log, { createRemoteWindow })
   ipcInput.register(safeIpcHandler, log, getMainWindow, inputHandler)
-  ipcAuth.register(safeIpcHandler, authManager)
+  ipcAuth.register(safeIpcHandler, authManager, getMainWindow)
 
   ipcDirectConnection.register(safeIpcHandler, {
     getLocalIps, startDirectServerImpl, stopDirectServerImpl,
