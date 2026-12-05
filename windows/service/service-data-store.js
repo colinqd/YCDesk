@@ -78,7 +78,13 @@ function ensureSharedDataDirectory(options = {}) {
     throw new Error('ycdesk_shared_data_store_windows_only')
   }
   assertCanonicalProgramData()
-  if (sharedDataReady && fs.existsSync(SHARED_DATA_DIRECTORY)) return SHARED_DATA_DIRECTORY
+  if (sharedDataReady && fs.existsSync(SHARED_DATA_DIRECTORY)) {
+    const cachedStats = fs.lstatSync(SHARED_DATA_DIRECTORY)
+    if (!cachedStats.isDirectory() || cachedStats.isSymbolicLink()) {
+      throw new Error('ycdesk_shared_data_directory_not_regular')
+    }
+    return SHARED_DATA_DIRECTORY
+  }
   fs.mkdirSync(SHARED_DATA_DIRECTORY, { recursive: true })
   const dirStats = fs.lstatSync(SHARED_DATA_DIRECTORY)
   if (!dirStats.isDirectory() || dirStats.isSymbolicLink()) {
