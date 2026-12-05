@@ -97,7 +97,7 @@ bool VerifyPipeDacl(HANDLE pipe, const std::wstring& expectedLogonSid) {
       if (ace->Mask != GENERIC_ALL) return false;
       sawSystem = true;
     } else if (SidTextEquals(aceSid, expectedLogonSid)) {
-      if (ace->Mask != (FILE_GENERIC_READ | FILE_GENERIC_WRITE)) return false;
+      if (ace->Mask != (GENERIC_READ | GENERIC_WRITE)) return false;
       sawLogon = true;
     } else {
       return false;
