@@ -296,7 +296,7 @@ bool RunDeniedClientAsUser(const std::wstring& executable, const std::wstring& u
   HANDLE rawCurrentToken = nullptr;
   if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &rawCurrentToken)) {
     UniqueHandle currentToken(rawCurrentToken);
-    for (const wchar_t* privilege : {SE_INCREASE_QUOTA_NAME, SE_ASSIGNPRIMARYTOKEN_NAME}) {
+    for (const wchar_t* privilege : {SE_INCREASE_QUOTA_NAME, SE_ASSIGNPRIMARYTOKEN_NAME, SE_IMPERSONATE_NAME}) {
       TOKEN_PRIVILEGES privileges{};
       privileges.PrivilegeCount = 1;
       if (LookupPrivilegeValueW(nullptr, privilege, &privileges.Privileges[0].Luid)) {
@@ -308,9 +308,12 @@ bool RunDeniedClientAsUser(const std::wstring& executable, const std::wstring& u
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
-  if (!CreateProcessAsUserW(token.get(), executable.c_str(), command.data(), nullptr, nullptr,
-          FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
-    std::wcerr << Win32Error(L"CreateProcessAsUserW(probe user)") << L"\n";
+  // CreateProcessAsUserW requires privileges commonly absent from hosted CI
+  // runners. CreateProcessWithTokenW uses the caller's SeImpersonatePrivilege;
+  // enable it above and fail closed if the runner does not grant it.
+  if (!CreateProcessWithTokenW(token.get(), 0, executable.c_str(), command.data(),
+          CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
+    std::wcerr << Win32Error(L"CreateProcessWithTokenW(probe user)") << L"\n";
     return false;
   }
   UniqueHandle processHandle(process.hProcess);
