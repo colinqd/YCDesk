@@ -27,7 +27,9 @@ function isValidWatchdogStatus(status) {
     typeof status.dataChannelOpen === 'boolean' &&
     typeof status.disconnected === 'boolean' &&
     typeof status.connectionState === 'string' &&
-    ALLOWED_CONNECTION_STATES.has(status.connectionState)
+    ALLOWED_CONNECTION_STATES.has(status.connectionState) &&
+    status.connected === (status.connectionState === 'connected') &&
+    status.disconnected === (status.connectionState === 'disconnected')
 }
 
 module.exports = { isValidWatchdogStatus }
