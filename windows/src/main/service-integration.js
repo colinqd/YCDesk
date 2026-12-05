@@ -71,7 +71,7 @@ class ServiceIntegration extends EventEmitter {
   constructor(options = {}) {
     super()
     this._logger = options.logger || { log: () => {}, error: () => {} }
-    this._serviceAuthToken = options.serviceAuthToken || authTokenStore.loadAuthToken()
+    this._servicePipeAuthKey = options.servicePipeAuthKey || authTokenStore.loadPipeSecret()
     this._pipePath = PIPE_NAME
     this._framePipePath = FRAME_PIPE_NAME
     this._socket = null
@@ -101,7 +101,7 @@ class ServiceIntegration extends EventEmitter {
   }
 
   async connect() {
-    if (!this._serviceAuthToken || Buffer.byteLength(this._serviceAuthToken, 'utf8') < 32) {
+    if (!Buffer.isBuffer(this._servicePipeAuthKey) || this._servicePipeAuthKey.length !== pipeAuth.PROOF_BYTES) {
       this._state = SERVICE_STATE.ERROR
       this.log('Service control authentication is not provisioned')
       return false
@@ -172,7 +172,7 @@ class ServiceIntegration extends EventEmitter {
 
           let proof
           try {
-            proof = pipeAuth.createProof(this._serviceAuthToken, nonce)
+            proof = pipeAuth.createProof(this._servicePipeAuthKey, nonce)
             socket.write(Buffer.concat([AUTH_RESPONSE, proof]))
           } catch (error) {
             this.log('Unable to create service pipe authentication proof')
