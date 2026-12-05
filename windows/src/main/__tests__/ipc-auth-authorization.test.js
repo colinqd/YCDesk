@@ -1,0 +1,65 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+const state = vi.hoisted(() => ({ handlers: new Map() }))
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (channel, handler) => state.handlers.set(channel, handler),
+    on: vi.fn()
+  }
+}))
+
+describe.each([
+  ['Windows', '../ipc/ipc-auth'],
+  ['Linux', '../../../../linux/src/main/ipc/ipc-auth']
+])('%s auth IPC authorization', (_platform, modulePath) => {
+  beforeEach(() => {
+    vi.resetModules()
+    state.handlers.clear()
+  })
+
+  it('rejects non-main-window senders before accessing authentication state', async () => {
+    const authManager = {
+      setPassword: vi.fn(() => ({ success: true })),
+      hasPassword: vi.fn(() => true),
+      clearPassword: vi.fn(),
+      verifyPassword: vi.fn(() => ({ success: true })),
+      encrypt: vi.fn(() => ({ success: true })),
+      decrypt: vi.fn(() => ({ success: true }))
+    }
+    const mainFrame = {}
+    const webContents = { mainFrame }
+    const mainWindow = { webContents, isDestroyed: () => false }
+    const safeHandler = (handler) => handler
+
+    require(modulePath).register(safeHandler, authManager, () => mainWindow)
+
+    const handler = state.handlers.get('has-connection-password')
+    const result = await handler({ sender: {}, senderFrame: {} })
+
+    expect(result).toEqual({ success: false, error: 'UNAUTHORIZED_IPC_SENDER' })
+    expect(authManager.hasPassword).not.toHaveBeenCalled()
+  })
+
+  it('allows the trusted main frame', async () => {
+    const authManager = {
+      setPassword: vi.fn(() => ({ success: true })),
+      hasPassword: vi.fn(() => true),
+      clearPassword: vi.fn(),
+      verifyPassword: vi.fn(() => ({ success: true })),
+      encrypt: vi.fn(() => ({ success: true })),
+      decrypt: vi.fn(() => ({ success: true }))
+    }
+    const mainFrame = {}
+    const webContents = { mainFrame }
+    const mainWindow = { webContents, isDestroyed: () => false }
+
+    require(modulePath).register((handler) => handler, authManager, () => mainWindow)
+    const result = await state.handlers.get('has-connection-password')({
+      sender: webContents,
+      senderFrame: mainFrame
+    })
+
+    expect(result).toBe(true)
+    expect(authManager.hasPassword).toHaveBeenCalledTimes(1)
+  })
+})
