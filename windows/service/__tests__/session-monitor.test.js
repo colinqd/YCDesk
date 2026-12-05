@@ -1,8 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
-vi.mock('child_process', () => ({ execSync: vi.fn() }))
-
-import { execSync } from 'child_process'
 import SessionMonitor from '../session-monitor.js'
 
 const header = ' SESSIONNAME       USERNAME                 ID  STATE   TYPE        DEVICE'
@@ -22,15 +19,18 @@ function snapshot(...rows) {
 
 describe('Windows SessionMonitor', () => {
   let monitor
+  let queryRunner
   let onUserLogon
   let onUserLogoff
 
   beforeEach(() => {
     vi.clearAllMocks()
+    queryRunner = vi.fn()
     onUserLogon = vi.fn()
     onUserLogoff = vi.fn()
     monitor = new SessionMonitor({
       logger: { info: vi.fn(), warn: vi.fn() },
+      execSync: queryRunner,
       onUserLogon,
       onUserLogoff
     })
@@ -55,7 +55,7 @@ describe('Windows SessionMonitor', () => {
   })
 
   it('notifies logoff when an active session disappears from query output', () => {
-    execSync
+    queryRunner
       .mockReturnValueOnce(snapshot(sessionRow('>console', 'alice', 1, 'Active')))
       .mockReturnValueOnce(snapshot())
 
@@ -72,7 +72,7 @@ describe('Windows SessionMonitor', () => {
   })
 
   it('logs off the previous identity before logging on a replacement using the same session ID', () => {
-    execSync
+    queryRunner
       .mockReturnValueOnce(snapshot(sessionRow('>console', 'alice', 1, 'Active')))
       .mockReturnValueOnce(snapshot(sessionRow('>console', 'bob', 1, 'Active')))
 
@@ -95,7 +95,7 @@ describe('Windows SessionMonitor', () => {
   })
 
   it('notifies logon when a disconnected session becomes active', () => {
-    execSync
+    queryRunner
       .mockReturnValueOnce(snapshot(sessionRow('rdp-tcp#4', 'alice', 4, 'Disc')))
       .mockReturnValueOnce(snapshot(sessionRow('rdp-tcp#4', 'alice', 4, 'Active')))
 
@@ -112,7 +112,7 @@ describe('Windows SessionMonitor', () => {
   })
 
   it('retains the previous snapshot when query session fails', () => {
-    execSync
+    queryRunner
       .mockReturnValueOnce(snapshot(sessionRow('>console', 'alice', 1, 'Active')))
       .mockImplementationOnce(() => { throw new Error('query session unavailable') })
       .mockReturnValueOnce(snapshot(sessionRow('>console', 'alice', 1, 'Active')))
