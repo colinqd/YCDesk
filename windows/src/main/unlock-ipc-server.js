@@ -78,6 +78,15 @@ class UnlockIpcServer {
         '*S-1-5-32-544:(OI)(CI)F'
       ], { stdio: 'ignore', windowsHide: true })
 
+      // Remove orphaned temporary credential files from interrupted older handoffs.
+      for (const entry of fs.readdirSync(flagDir)) {
+        if (!/^unlock_creds\\.\\d+\\.\\d+\\.tmp$/.test(entry)) continue
+        const staleFile = path.join(flagDir, entry)
+        const staleSize = fs.statSync(staleFile).size
+        if (staleSize > 0) fs.writeFileSync(staleFile, Buffer.alloc(staleSize, 0))
+        fs.unlinkSync(staleFile)
+      }
+
       // Create the temporary file inside the protected directory so it inherits
       // the verified DACL. Do not continue if file creation or ACL setup fails.
       fs.writeFileSync(credTmpFile, credBuffer, { flag: 'wx', mode: 0o600 })
