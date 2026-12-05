@@ -21,6 +21,7 @@ The following state is shared across the user/service profile boundary:
 - `service-daemon.log`
 
 On first application startup, the desktop app migrates the previous per-user device ID and auto-connect configuration into ProgramData. The old files are not deleted automatically.
+After upgrading, launch the desktop app once to perform this migration, then restart `YCDeskService`. The service reads the shared configuration at startup; after that first migration, it can load the same configuration before the next interactive logon.
 
 ## Provision the service authentication token
 
