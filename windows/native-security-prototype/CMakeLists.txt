@@ -7,7 +7,7 @@ add_executable(ycdesk-pipe-prototype pipe_acl_prototype.cpp)
 target_compile_features(ycdesk-pipe-prototype PRIVATE cxx_std_17)
 target_compile_definitions(ycdesk-pipe-prototype PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(ycdesk-pipe-prototype PRIVATE /W4 /WX /permissive-)
-target_link_libraries(ycdesk-pipe-prototype PRIVATE advapi32)
+target_link_libraries(ycdesk-pipe-prototype PRIVATE advapi32 netapi32)
 
 add_executable(ycdesk-programdata-prototype programdata_handle_prototype.cpp)
 target_compile_features(ycdesk-programdata-prototype PRIVATE cxx_std_17)
