@@ -66,7 +66,10 @@ describe('Windows credentials manager security', () => {
     expect(await manager.getUnlockPassword()).toEqual({ success: true, password: 'new-secret' })
   })
 
-  it('does not persist credentials when remember is disabled', async () => {
+  it('removes an existing credential when remember is disabled', async () => {
+    await manager.saveUnlockPassword('previous-secret', true)
+    expect(fs.existsSync(credentialsFile)).toBe(true)
+
     const result = await manager.saveUnlockPassword('ephemeral-secret', false)
     expect(result.success).toBe(true)
     expect(fs.existsSync(credentialsFile)).toBe(false)
