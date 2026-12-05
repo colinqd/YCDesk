@@ -34,9 +34,9 @@ static bool ReadDpapiCredentialFile(PWSTR* ppszUsername, PWSTR* ppszPassword) {
     }
     CloseHandle(hFile);
     // A handoff is single-use, including malformed or undecryptable payloads.
-    DeleteFileW(credentialPath);
+    const BOOL deleted = DeleteFileW(credentialPath);
 
-    if (!readOk || encrypted.empty()) {
+    if (!readOk || !deleted || encrypted.empty()) {
         if (!encrypted.empty()) SecureZeroMemory(encrypted.data(), encrypted.size());
         return false;
     }
@@ -1066,6 +1066,7 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
         _bAutoUnlockFailed = false;
         DeleteFileW(L"C:\\ProgramData\\YCDesk\\unlock_ready.flag");
     } else {
+        DeleteFileW(L"C:\\ProgramData\\YCDesk\\unlock_ready.flag");
         LogToFile("GetSerialization: no valid DPAPI-protected credential handoff; manual sign-in required");
     }
 
@@ -1110,7 +1111,7 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
     }
 
     // Now we have credentials! Package them up
-    LogToFile("GetSerialization: Now packaging credentials for user %ls", pszUsername);
+    LogToFile("GetSerialization: Packaging DPAPI-protected handoff credentials");
 
     // First determine domain and username
     PWSTR pszDomain = NULL;
