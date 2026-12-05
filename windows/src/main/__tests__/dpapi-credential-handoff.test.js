@@ -9,7 +9,7 @@ const unlockIpcServer = require('../unlock-ipc-server')
 describe('DPAPI credential handoff protection', () => {
   it('replaces inherited and explicit directory ACL entries with the exact allowlist', () => {
     let invocation
-    unlockIpcServer.applyCredentialDirectoryAcl('C:\\\\ProgramData\\\\YCDesk', 'S-1-5-21-100-200-300-1001', (command, args, options) => {
+    unlockIpcServer.applyCredentialDirectoryAcl('C:\\ProgramData\\YCDesk', 'S-1-5-21-100-200-300-1001', (command, args, options) => {
       invocation = { command, args, options }
       return ''
     })
@@ -26,7 +26,7 @@ describe('DPAPI credential handoff protection', () => {
 
   it('rejects invalid user SIDs before invoking PowerShell', () => {
     let invoked = false
-    expect(() => unlockIpcServer.applyCredentialDirectoryAcl('C:\\\\ProgramData\\\\YCDesk', 'not-a-sid', () => {
+    expect(() => unlockIpcServer.applyCredentialDirectoryAcl('C:\\ProgramData\\YCDesk', 'not-a-sid', () => {
       invoked = true
     })).toThrow('credential_directory_acl_identity_invalid')
     expect(invoked).toBe(false)
@@ -63,7 +63,7 @@ describe('DPAPI credential handoff protection', () => {
   })
 
   it.skipIf(process.platform !== 'win32')('round-trips the protected payload through machine-scope DPAPI', () => {
-    const plaintext = Buffer.from('ycdesk-dpapi-roundtrip\\0', 'utf16le')
+    const plaintext = Buffer.from('ycdesk-dpapi-roundtrip\0', 'utf16le')
     const encrypted = unlockIpcServer.protectCredentialBuffer(plaintext)
     const script = [
       "Add-Type -AssemblyName System.Security",
@@ -71,7 +71,7 @@ describe('DPAPI credential handoff protection', () => {
       "$cipher = [Convert]::FromBase64String($encoded)",
       "$plain = [System.Security.Cryptography.ProtectedData]::Unprotect($cipher, $null, [System.Security.Cryptography.DataProtectionScope]::LocalMachine)",
       "[Console]::Out.Write([Convert]::ToBase64String($plain))"
-    ].join("\\n")
+    ].join("\n")
     const output = execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
       input: encrypted.toString('base64'),
       encoding: 'utf8',
