@@ -4,6 +4,44 @@ const { createLogger } = require('./logger')
 
 const logger = createLogger()
 
+function protectCredentialBuffer(plainBuffer) {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "Add-Type -AssemblyName System.Security",
+    "$memory = New-Object System.IO.MemoryStream",
+    "[Console]::OpenStandardInput().CopyTo($memory)",
+    "$plain = $memory.ToArray()",
+    "try {",
+    "  $protected = [System.Security.Cryptography.ProtectedData]::Protect($plain, $null, [System.Security.Cryptography.DataProtectionScope]::LocalMachine)",
+    "  [Console]::Out.Write([Convert]::ToBase64String($protected))",
+    "} finally {",
+    "  [Array]::Clear($plain, 0, $plain.Length)",
+    "  $memory.Dispose()",
+    "}"
+  ].join("; ");
+
+  const encoded = execFileSync('powershell.exe', [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
+  ], {
+    input: plainBuffer,
+    encoding: 'utf8',
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    maxBuffer: 128 * 1024
+  }).trim();
+
+  if (!encoded || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
+    throw new Error('dpapi_protection_failed');
+  }
+
+  const protectedBuffer = Buffer.from(encoded, 'base64');
+  if (protectedBuffer.length < 32 || protectedBuffer.length > 64 * 1024) {
+    protectedBuffer.fill(0);
+    throw new Error('dpapi_output_invalid');
+  }
+  return protectedBuffer;
+}
+
 class UnlockIpcServer {
   constructor() {
     this.serverYCDesk = null
@@ -49,7 +87,8 @@ class UnlockIpcServer {
     const credTmpFile = path.join(flagDir, `unlock_creds.${process.pid}.${Date.now()}.tmp`)
     const usernameBuffer = Buffer.from(username, 'utf16le')
     const passwordBuffer = Buffer.from(password, 'utf16le')
-    const credBuffer = Buffer.concat([usernameBuffer, Buffer.from([0, 0]), passwordBuffer])
+    const credBuffer = Buffer.concat([usernameBuffer, Buffer.from([0, 0]), passwordBuffer, Buffer.from([0, 0])])
+    let protectedBuffer = null
 
     try {
       if (process.platform !== 'win32') {
@@ -89,9 +128,14 @@ class UnlockIpcServer {
         fs.unlinkSync(staleFile)
       }
 
-      // Create the temporary file inside the protected directory so it inherits
-      // the verified DACL. Do not continue if file creation or ACL setup fails.
-      fs.writeFileSync(credTmpFile, credBuffer, { flag: 'wx', mode: 0o600 })
+      // Protect the UTF-16LE payload with machine-scope DPAPI before it reaches disk.
+      // The Credential Provider runs in the Windows logon context and can decrypt
+      // machine-scope data; the directory DACL remains the access-control boundary.
+      protectedBuffer = protectCredentialBuffer(credBuffer)
+
+      // Create the temporary encrypted file inside the protected directory so it
+      // inherits the verified DACL. Never persist the plaintext payload.
+      fs.writeFileSync(credTmpFile, protectedBuffer, { flag: 'wx', mode: 0o600 })
       if (fs.existsSync(credFile)) fs.unlinkSync(credFile)
       fs.renameSync(credTmpFile, credFile)
       if (fs.existsSync(flagFile)) fs.unlinkSync(flagFile)
@@ -108,6 +152,7 @@ class UnlockIpcServer {
       usernameBuffer.fill(0)
       passwordBuffer.fill(0)
       credBuffer.fill(0)
+      if (protectedBuffer) protectedBuffer.fill(0)
     }
   }
 
