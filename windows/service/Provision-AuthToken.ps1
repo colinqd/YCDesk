@@ -17,6 +17,8 @@ if ($configuredProgramData -ine $expectedProgramData) {
 $dataDirectory = Join-Path $programData 'YCDesk'
 $targetPath = Join-Path $dataDirectory 'service-auth.dat'
 $tempPath = Join-Path $dataDirectory ('service-auth.dat.tmp.' + [Guid]::NewGuid().ToString('N'))
+$pipeTargetPath = Join-Path $dataDirectory 'service-pipe-auth.dat'
+$pipeTempPath = Join-Path $dataDirectory ('service-pipe-auth.dat.tmp.' + [Guid]::NewGuid().ToString('N'))
 $whoamiPath = Join-Path $systemRoot 'System32\whoami.exe'
 $icaclsPath = Join-Path $systemRoot 'System32\icacls.exe'
 
@@ -25,6 +27,9 @@ $bstr = [IntPtr]::Zero
 $characters = $null
 $plainBytes = $null
 $cipherBytes = $null
+$pipePlainBytes = $null
+$pipeCipherBytes = $null
+$randomGenerator = $null
 
 function Invoke-Icacls {
     param([string]$Path, [string[]]$Arguments)
@@ -75,19 +80,32 @@ try {
         [System.Security.Cryptography.DataProtectionScope]::LocalMachine
     )
 
+    # Generate an independent 256-bit key for the local service-control pipe.
+    $pipePlainBytes = New-Object byte[] 32
+    $randomGenerator = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $randomGenerator.GetBytes($pipePlainBytes)
+    $pipeCipherBytes = [System.Security.Cryptography.ProtectedData]::Protect(
+        $pipePlainBytes,
+        $null,
+        [System.Security.Cryptography.DataProtectionScope]::LocalMachine
+    )
+
     [System.IO.File]::WriteAllBytes($tempPath, $cipherBytes)
-    Invoke-Icacls -Path $tempPath -Arguments @('/reset')
-    Invoke-Icacls -Path $tempPath -Arguments @('/inheritance:r')
-    Invoke-Icacls -Path $tempPath -Arguments @('/grant:r', ('*' + $userSid + ':F'), '*S-1-5-18:F', '*S-1-5-32-544:F')
-    Invoke-Icacls -Path $tempPath -Arguments @('/verify')
-
-    # Fail closed during rotation: if the move fails, the old token is not retained.
-    if (Test-Path -LiteralPath $targetPath) {
-        [System.IO.File]::Delete($targetPath)
+    [System.IO.File]::WriteAllBytes($pipeTempPath, $pipeCipherBytes)
+    foreach ($protectedFile in @($tempPath, $pipeTempPath)) {
+        Invoke-Icacls -Path $protectedFile -Arguments @('/reset')
+        Invoke-Icacls -Path $protectedFile -Arguments @('/inheritance:r')
+        Invoke-Icacls -Path $protectedFile -Arguments @('/grant:r', ('*' + $userSid + ':F'), '*S-1-5-18:F', '*S-1-5-32-544:F')
+        Invoke-Icacls -Path $protectedFile -Arguments @('/verify')
     }
-    [System.IO.File]::Move($tempPath, $targetPath)
 
-    Write-Host 'YCDesk service token stored with machine-scope DPAPI and a restricted DACL.'
+    # Fail closed during rotation: if either move fails, one required secret is absent.
+    if (Test-Path -LiteralPath $targetPath) { [System.IO.File]::Delete($targetPath) }
+    if (Test-Path -LiteralPath $pipeTargetPath) { [System.IO.File]::Delete($pipeTargetPath) }
+    [System.IO.File]::Move($tempPath, $targetPath)
+    [System.IO.File]::Move($pipeTempPath, $pipeTargetPath)
+
+    Write-Host 'YCDesk service token and private pipe key stored with machine-scope DPAPI and restricted DACLs.'
     Write-Host 'Restart YCDeskService and YCDesk to load the provisioned token.'
 }
 finally {
@@ -97,8 +115,10 @@ finally {
     if ($characters) { [Array]::Clear($characters, 0, $characters.Length) }
     if ($plainBytes) { [Array]::Clear($plainBytes, 0, $plainBytes.Length) }
     if ($cipherBytes) { [Array]::Clear($cipherBytes, 0, $cipherBytes.Length) }
+    if ($pipePlainBytes) { [Array]::Clear($pipePlainBytes, 0, $pipePlainBytes.Length) }
+    if ($pipeCipherBytes) { [Array]::Clear($pipeCipherBytes, 0, $pipeCipherBytes.Length) }
+    if ($randomGenerator) { $randomGenerator.Dispose() }
     if ($secureToken) { $secureToken.Dispose() }
-    if (Test-Path -LiteralPath $tempPath) {
-        Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
-    }
+    if (Test-Path -LiteralPath $tempPath) { Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $pipeTempPath) { Remove-Item -LiteralPath $pipeTempPath -Force -ErrorAction SilentlyContinue }
 }
