@@ -1,6 +1,8 @@
-const { describe, it, expect, vi } = require('vitest')
-const { EventEmitter } = require('events')
-const { installWindowNavigationGuards } = require('../window-navigation-guard')
+import { describe, it, expect, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+import guardModule from '../window-navigation-guard.js'
+
+const { installWindowNavigationGuards } = guardModule
 
 function makeWindow() {
   const webContents = new EventEmitter()
