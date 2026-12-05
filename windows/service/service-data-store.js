@@ -21,6 +21,14 @@ function assertCanonicalProgramData() {
   }
 }
 
+function assertSharedDataDirectory() {
+  assertCanonicalProgramData()
+  const stats = fs.lstatSync(SHARED_DATA_DIRECTORY)
+  if (!stats.isDirectory() || stats.isSymbolicLink()) {
+    throw new Error('ycdesk_shared_data_directory_not_regular')
+  }
+}
+
 function getCurrentUserSid(runExecFileSync = execFileSync) {
   const output = runExecFileSync(whoamiPath, ['/user', '/fo', 'csv', '/nh'], {
     encoding: 'utf8',
@@ -94,7 +102,7 @@ function ensureSharedDataDirectory(options = {}) {
 
 function readText(name, options = {}) {
   if (path.basename(name) !== name) throw new Error('ycdesk_shared_data_name_invalid')
-  assertCanonicalProgramData()
+  assertSharedDataDirectory()
   const filePath = path.join(SHARED_DATA_DIRECTORY, name)
   try {
     const stats = fs.lstatSync(filePath)
@@ -135,8 +143,12 @@ function writeTextAtomic(name, value) {
 }
 
 function appendLogLine(line) {
-  assertCanonicalProgramData()
+  assertSharedDataDirectory()
   const logPath = path.join(SHARED_DATA_DIRECTORY, 'service-daemon.log')
+  if (fs.existsSync(logPath)) {
+    const stats = fs.lstatSync(logPath)
+    if (!stats.isFile() || stats.isSymbolicLink()) throw new Error('ycdesk_service_log_not_regular')
+  }
   fs.appendFileSync(logPath, line, 'utf8')
 }
 
@@ -146,6 +158,7 @@ module.exports = {
   getCurrentUserSid,
   applyExactAcl,
   ensureSharedDataDirectory,
+  assertSharedDataDirectory,
   readText,
   writeTextAtomic,
   appendLogLine
