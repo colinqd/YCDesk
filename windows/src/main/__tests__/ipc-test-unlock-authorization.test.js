@@ -1,19 +1,14 @@
 import { describe, it, expect, vi } from 'vitest'
 
-const { handlers } = vi.hoisted(() => ({ handlers: new Map() }))
-
-vi.mock('electron', () => ({
-  ipcMain: {
-    handle: (channel, handler) => handlers.set(channel, handler),
-    on: () => {}
-  }
-}))
-
 const { register } = require('../ipc/ipc-test-unlock')
 
 describe('service:runFullUnlockTest IPC authorization', () => {
   it('rejects an unauthorized sender before running any unlock-test side effects', async () => {
-    handlers.clear()
+    const handlers = new Map()
+    const ipc = {
+      handle: (channel, handler) => handlers.set(channel, handler),
+      on: () => {}
+    }
     const logFn = vi.fn()
     const safeHandler = (handler) => async (event, ...args) => {
       if (!event || event.authorized !== true) {
@@ -29,7 +24,8 @@ describe('service:runFullUnlockTest IPC authorization', () => {
         section: vi.fn(), separator: vi.fn(), getLogPath: vi.fn(() => ''), read: vi.fn(() => '') },
       vi.fn(),
       {},
-      { handleUnlockScreen: vi.fn() }
+      { handleUnlockScreen: vi.fn() },
+      ipc
     )
 
     const handler = handlers.get('service:runFullUnlockTest')
