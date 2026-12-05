@@ -52,7 +52,7 @@ Do not change the service logon account without redesigning the ProgramData ACL 
 
 ## Service control pipe
 
-The `YCDeskServiceControl` named pipe now uses an HMAC-SHA256 challenge-response handshake based on the independent DPAPI-protected pipe key. The signaling token exposed to the renderer is not used as the pipe key. No status or notification messages are processed or sent to unauthenticated clients. The challenge has a five-second timeout and the server limits concurrent clients.
+The `YCDeskServiceControl` named pipe now uses an HMAC-SHA256 challenge-response handshake based on the independent DPAPI-protected pipe key. The signaling token exposed to the renderer is not used as the pipe key. No status or notification messages are processed or sent to unauthenticated clients. The authentication handshake has a two-second timeout. The server caps pending unauthenticated connections at two separately from the eight authenticated-client limit; this reduces unauthenticated resource occupancy but does not replace an OS-level pipe DACL.
 
 The pipe still uses Node's named-pipe server and does not yet have an explicit Windows pipe DACL. HMAC authentication protects protocol data from clients that cannot read the protected token; a local denial-of-service risk from opening connections remains a deployment review item.
 
