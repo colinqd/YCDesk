@@ -4,13 +4,11 @@
  */
 
 const path = require('path')
-const os = require('os')
 const fs = require('fs')
+const serviceDataStore = require('./service-data-store')
+const authTokenStore = require('./auth-token-store')
 
-const CONFIG_DIR = path.join(os.homedir(), '.ycdesk')
-const LOG_FILE = path.join(CONFIG_DIR, 'service-daemon.log')
-const AUTO_CONNECT_CONFIG = path.join(CONFIG_DIR, 'auto-connect.json')
-const DEVICE_ID_FILE = path.join(CONFIG_DIR, 'device-id')
+const CONFIG_DIR = serviceDataStore.SHARED_DATA_DIRECTORY
 
 // 日志工具
 const logger = {
@@ -18,10 +16,7 @@ const logger = {
     const timestamp = new Date().toISOString()
     const line = `[${timestamp}] [${level}] ${msg}\n`
     try {
-      if (!fs.existsSync(CONFIG_DIR)) {
-        fs.mkdirSync(CONFIG_DIR, { recursive: true })
-      }
-      fs.appendFileSync(LOG_FILE, line, 'utf8')
+      serviceDataStore.appendLogLine(line)
     } catch (e) {
       console.error(line.trim())
     }
@@ -35,24 +30,21 @@ const logger = {
 // 加载配置
 function loadAutoConnectConfig() {
   try {
-    if (fs.existsSync(AUTO_CONNECT_CONFIG)) {
-      return JSON.parse(fs.readFileSync(AUTO_CONNECT_CONFIG, 'utf8'))
-    }
+    const raw = serviceDataStore.readText('auto-connect.json')
+    return raw ? JSON.parse(raw) : null
   } catch (e) {
-    logger.error('读取 auto-connect.json 失败: ' + e.message)
+    logger.error('读取共享 auto-connect.json 失败: ' + e.message)
+    return null
   }
-  return null
 }
 
 function loadDeviceId() {
   try {
-    if (fs.existsSync(DEVICE_ID_FILE)) {
-      return fs.readFileSync(DEVICE_ID_FILE, 'utf8').trim()
-    }
+    return (serviceDataStore.readText('device-id') || '').trim() || null
   } catch (e) {
-    logger.error('读取 device-id 失败: ' + e.message)
+    logger.error('读取共享 device-id 失败: ' + e.message)
+    return null
   }
-  return null
 }
 
 // 模块引用（延迟加载）
@@ -99,6 +91,13 @@ function start() {
 
   _startPromise = (async () => {
     try {
+      const serviceSid = serviceDataStore.getCurrentUserSid()
+      if (serviceSid !== 'S-1-5-18') {
+        logger.error('YCDeskService must run as LocalSystem; refusing to start under another account')
+        isRunning = false
+        return
+      }
+
       isRunning = true
 
       logger.info('YCDeskService 启动中...')
@@ -144,7 +143,7 @@ function start() {
           signalingClient = new SignalingClient({
             deviceId: deviceId,
             serverUrl: config.serverUrl,
-            authToken: process.env.YC_DESK_AUTH_TOKEN,
+            authToken: authTokenStore.loadAuthToken(),
             logger: logger,
             onIncomingConnection: handleIncomingConnection,
             onConnected: () => logger.info('已连接到信令服务器'),
@@ -154,7 +153,7 @@ function start() {
           if (connected) {
             logger.info('信令客户端已启动，连接到: ' + config.serverUrl)
           } else {
-            logger.error('信令客户端未能连接；请检查服务器地址和 YC_DESK_AUTH_TOKEN')
+            logger.error('信令客户端未能连接；请检查服务认证凭据和服务器地址')
           }
         } catch (e) {
           logger.error('信令客户端启动失败: ' + e.message)
