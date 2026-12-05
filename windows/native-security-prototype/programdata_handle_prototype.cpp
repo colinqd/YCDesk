@@ -617,6 +617,79 @@ int RunSelfTest() {
       }
     }
     if (result == 0) {
+      const std::wstring raceTarget = std::wstring(tempPath) + L"YCDesk-Handle-Prototype-Race-Target-" +
+          std::to_wstring(GetCurrentProcessId()) + L".txt";
+      const std::wstring raceLeafPath = directoryPath + L"\\race-open.dat";
+      UniqueHandle target(CreateFileW(raceTarget.c_str(), GENERIC_READ | GENERIC_WRITE,
+          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
+          FILE_ATTRIBUTE_NORMAL, nullptr));
+      if (!target || target.get() == INVALID_HANDLE_VALUE || !WriteAll(target.get(), "OUT!", 4) ||
+          !FlushFileBuffers(target.get())) {
+        std::wcerr << L"Unable to prepare concurrent-replacement target\n";
+        result = 37;
+      } else {
+        const DWORD symlinkFlags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+        if (!CreateSymbolicLinkW(raceLeafPath.c_str(), raceTarget.c_str(), symlinkFlags)) {
+          const DWORD error = GetLastError();
+          if (error == ERROR_PRIVILEGE_NOT_HELD || error == ERROR_INVALID_PARAMETER) {
+            std::wcout << L"SKIP: replacement-race symlink creation unavailable (error="
+                       << error << L")\n";
+          } else {
+            std::wcerr << L"CreateSymbolicLinkW(replacement-race) failed: " << error << L"\n";
+            result = 38;
+          }
+        } else {
+          const ACCESS_MASK raceAccess = GENERIC_READ | GENERIC_WRITE | DELETE |
+              READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE;
+          UniqueHandle openedLink = OpenRelativeFile(directory.get(), L"race-open.dat",
+              raceAccess, FILE_OPEN);
+          if (!openedLink || openedLink.get() == INVALID_HANDLE_VALUE ||
+              !DeleteFileW(raceLeafPath.c_str())) {
+            std::wcerr << L"Unable to open/remove reparse entry for replacement race\n";
+            result = 39;
+          } else {
+            UniqueHandle replacementFile = OpenRelativeFile(directory.get(), L"race-open.dat",
+                raceAccess, FILE_CREATE, rawDescriptor);
+            if (!replacementFile || replacementFile.get() == INVALID_HANDLE_VALUE ||
+                !WriteAll(replacementFile.get(), "SAFE", 4) ||
+                !FlushFileBuffers(replacementFile.get()) ||
+                IsRegularNonReparseFile(openedLink.get())) {
+              std::wcerr << L"Opened reparse handle was not rejected after pathname replacement\n";
+              result = 40;
+            }
+            replacementFile.reset();
+            openedLink.reset();
+
+            if (result == 0) {
+              UniqueHandle openedRegular = OpenRelativeFile(directory.get(), L"race-open.dat",
+                  raceAccess, FILE_OPEN);
+              if (!openedRegular || openedRegular.get() == INVALID_HANDLE_VALUE ||
+                  !DeleteFileW(raceLeafPath.c_str()) ||
+                  !CreateSymbolicLinkW(raceLeafPath.c_str(), raceTarget.c_str(), symlinkFlags) ||
+                  !IsRegularNonReparseFile(openedRegular.get()) ||
+                  !WriteAll(openedRegular.get(), "SAFE", 4) ||
+                  !FlushFileBuffers(openedRegular.get())) {
+                std::wcerr << L"Validated regular-file handle changed identity after pathname replacement\n";
+                result = 41;
+              } else {
+                char targetBytes[4]{};
+                if (!ReadAll(target.get(), targetBytes, sizeof(targetBytes)) ||
+                    std::string(targetBytes, sizeof(targetBytes)) != "OUT!") {
+                  std::wcerr << L"Path replacement redirected a same-handle write to the external target\n";
+                  result = 42;
+                } else {
+                  std::wcout << L"PASS: pathname replacement after open cannot redirect same-handle validation or writes\n";
+                }
+              }
+            }
+          }
+        }
+      }
+      target.reset();
+      DeleteFileW(raceLeafPath.c_str());
+      DeleteFileW(raceTarget.c_str());
+    }
+    if (result == 0) {
       const std::wstring movedDirectory = directoryPath + L".moved";
       const std::wstring movedProbe = movedDirectory + L"\\race-probe.dat";
       const std::wstring decoyProbe = directoryPath + L"\\race-probe.dat";
