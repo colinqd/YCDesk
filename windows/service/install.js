@@ -20,7 +20,7 @@ function verifyLocalSystemServiceAccount() {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe']
   })
-  const match = output.match(/SERVICE_START_NAME\\s*:\\s*(.+)/i)
+  const match = output.match(/SERVICE_START_NAME\s*:\s*(.+)/i)
   if (!match || !/^LocalSystem$/i.test(match[1].trim())) {
     throw new Error('YCDeskService must be installed to run as LocalSystem')
   }
