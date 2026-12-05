@@ -10,21 +10,22 @@ const powershellPath = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v
 const whoamiPath = path.join(systemRoot, 'System32', 'whoami.exe')
 
 describe('DPAPI credential handoff protection', () => {
-  it('replaces inherited and explicit directory ACL entries with the exact allowlist', () => {
-    let invocation
+  it('resets inherited and explicit directory ACL entries before granting the exact allowlist', () => {
+    const calls = []
     unlockIpcServer.applyCredentialDirectoryAcl('C:\\ProgramData\\YCDesk', 'S-1-5-21-100-200-300-1001', (command, args, options) => {
-      invocation = { command, args, options }
+      calls.push({ command, args, options })
       return ''
     })
 
-    const script = invocation.args[invocation.args.indexOf('-Command') + 1]
-    expect(path.basename(invocation.command).toLowerCase()).toBe('powershell.exe')
-    expect(script).toContain('SetAccessRuleProtection($true, $false)')
-    expect(script).toContain('RemoveAccessRuleSpecific')
-    expect(script).toContain('S-1-5-18')
-    expect(script).toContain('S-1-5-32-544')
-    expect(script).toContain('Access.Count -ne 3')
-    expect(invocation.options.env.YCDESK_ACL_USER_SID).toBe('S-1-5-21-100-200-300-1001')
+    expect(calls).toHaveLength(4)
+    expect(path.basename(calls[0].command).toLowerCase()).toBe('icacls.exe')
+    expect(calls.map(call => call.args.slice(1))).toEqual([
+      ['/reset'],
+      ['/inheritance:r'],
+      ['/grant:r', '*S-1-5-21-100-200-300-1001:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F'],
+      ['/verify']
+    ])
+    expect(calls.every(call => call.options.windowsHide === true)).toBe(true)
   })
 
   it('rejects invalid user SIDs before invoking PowerShell', () => {
