@@ -1,6 +1,7 @@
 const { ipcMain } = require('electron')
+const { isAuthorizedIpcSender } = require('../ipc-sender-authorization')
 
-function register(safeHandler, logFn, getMainWindow, inputHandler) {
+function register(safeHandler, logFn, getMainWindow, inputHandler, getRemoteWindow, senderAuthorizer = isAuthorizedIpcSender) {
   ipcMain.on('remote-input', (event, inputData) => {
     logFn('debug', '收到远程输入', { type: inputData?.type, inputType: inputData?.inputType })
     inputHandler.handleRemoteInput(event, inputData)
