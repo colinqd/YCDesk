@@ -18,8 +18,7 @@ class SignalingClient {
     this.onReconnecting = options.onReconnecting || null
     this.onError = options.onError || null
 
-    this.config = options.config || {}
-    this.authToken = options.authToken || this.config.authToken || this.config.token || (typeof process !== 'undefined' ? process.env?.YC_DESK_AUTH_TOKEN : null) || null
+    this.authToken = options.authToken || (typeof process !== 'undefined' ? process.env?.YC_DESK_AUTH_TOKEN : null) || null
 
     this.heartbeatTimer = null
     this.maxReconnectAttempts = options.maxReconnectAttempts || 10
@@ -28,7 +27,6 @@ class SignalingClient {
 
     this._autoSettled = false
     this._autoTimer = null
-    this._autoServerUrl = ''
     this._registerTimer = null
 
     this._reconnectAttempts = 0
@@ -51,29 +49,16 @@ class SignalingClient {
   }
 
   setConnectionMode(mode) {
+    if (mode !== 'auto' && mode !== 'socketio') {
+      throw new Error('不支持的信令传输模式；仅允许经过认证的 Socket.IO')
+    }
     this.connectionMode = mode
     this.negotiatedMode = null
-    if (mode === 'auto') {
-      this.logFn('连接方式已切换: 自动检测')
-    } else if (mode === 'websocket') {
-      this.logFn('连接方式已切换: 原始 WebSocket')
-    } else {
-      this.logFn('连接方式已切换: Socket.IO')
-    }
+    this.logFn(mode === 'auto' ? '连接方式已设置: 自动检测' : '连接方式已设置: Socket.IO')
   }
 
   getNegotiatedMode() {
     return this.negotiatedMode || this.connectionMode
-  }
-
-  buildWsUrl(serverUrl) {
-    let url = serverUrl.trim()
-    url = url.replace(/^https:\/\//i, 'wss://')
-    url = url.replace(/^http:\/\//i, 'ws://')
-    if (!url.match(/^wss?:\/\//i)) {
-      url = 'ws://' + url
-    }
-    return url
   }
 
   buildHttpUrl(serverUrl) {
@@ -87,10 +72,13 @@ class SignalingClient {
   }
 
   connect(serverUrl) {
+    if (this.connectionMode !== 'auto' && this.connectionMode !== 'socketio') {
+      const error = new Error('不支持的信令传输模式；拒绝使用未认证的传输方式')
+      if (typeof this.onError === 'function') this.onError(error)
+      return
+    }
     if (this.connectionMode === 'auto') {
       this._connectAuto(serverUrl)
-    } else if (this.connectionMode === 'websocket') {
-      this._connectWebSocket(serverUrl)
     } else {
       this._connectSocketIO(serverUrl)
     }
@@ -99,7 +87,6 @@ class SignalingClient {
   _connectAuto(serverUrl) {
     this.logFn('自动检测服务器协议...')
     this._autoSettled = false
-    this._autoServerUrl = serverUrl
     this._autoDetecting = true
 
     this._autoTimer = setTimeout(() => {
@@ -126,84 +113,6 @@ class SignalingClient {
     this.socket = null
   }
 
-  _connectWebSocket(serverUrl) {
-    const wsUrl = this.buildWsUrl(serverUrl)
-    this._reconnectServerUrl = serverUrl
-    this.logFn('连接信令服务器 [WebSocket]: ' + wsUrl)
-
-    try {
-      if (this.socket) {
-        try {
-          this.socket.onopen = null
-          this.socket.onclose = null
-          this.socket.onerror = null
-          this.socket.onmessage = null
-          this.socket.close()
-        } catch (e) { this.logFn && this.logFn('关闭 WebSocket 时出错: ' + (e.message || e), 'debug') }
-      }
-
-      const ws = new WebSocket(wsUrl)
-      this.socket = ws
-      let opened = false
-      let closedOrFailed = false
-
-      const handleDisconnect = (reason, code) => {
-        if (this.socket !== ws || closedOrFailed) return
-        closedOrFailed = true
-        this.logFn(reason)
-        this._stopHeartbeat()
-        this._cancelReconnect()
-        this._stopRegisterTimeout()
-
-        if (typeof this.onDisconnected === 'function') this.onDisconnected('close', code)
-
-        const wasManual = this._manualDisconnect
-        this._manualDisconnect = false
-        if (!wasManual && this.autoReconnect) {
-          this._scheduleReconnect()
-        }
-      }
-
-      ws.onopen = () => {
-        if (this.socket !== ws) return
-        opened = true
-        this.logFn('✓ 已连接到信令服务器')
-        this._reconnectAttempts = 0
-        this.logFn('正在注册设备 ID: ' + this.myDeviceId)
-        this.send('register', { deviceId: this.myDeviceId })
-        this._startHeartbeat()
-        this._startRegisterTimeout()
-        if (typeof this.onConnected === 'function') this.onConnected()
-      }
-
-      ws.onclose = (event) => {
-        handleDisconnect('与信令服务器断开连接, code: ' + event.code, event.code)
-      }
-
-      ws.onerror = (error) => {
-        if (this.socket !== ws) return
-        this.logFn('✗ 连接错误')
-        if (typeof this.onError === 'function') this.onError(error)
-        if (!opened) {
-          handleDisconnect('与信令服务器断开连接, code: 1006', 1006)
-        }
-      }
-
-      ws.onmessage = (event) => {
-        if (this.socket !== ws) return
-        try {
-          const data = JSON.parse(event.data)
-          this._handleMessage(data)
-        } catch (e) {
-          this.logFn('解析消息失败: ' + e.message)
-        }
-      }
-    } catch (error) {
-      this.logFn('✗ 连接初始化错误: ' + error.message)
-      if (typeof this.onError === 'function') this.onError(error)
-    }
-  }
-
   _connectSocketIO(serverUrl) {
     const httpUrl = this.buildHttpUrl(serverUrl)
     this._reconnectServerUrl = serverUrl
@@ -212,6 +121,7 @@ class SignalingClient {
     try {
       if (this.socket) {
         this.socket.disconnect()
+        this.socket = null
       }
 
       const authToken = this.authToken
@@ -272,6 +182,7 @@ class SignalingClient {
         if (authRejected) {
           this._autoSettled = true
           this._autoDetecting = false
+          this._cancelReconnect()
           if (this._autoTimer) clearTimeout(this._autoTimer)
           this._autoTimer = null
           this._cleanupSocketIO()
@@ -312,29 +223,13 @@ class SignalingClient {
         this._handleMessage({ type: 'ice-candidate', ...data })
       })
     } catch (error) {
-      if (this._autoTimer && !this._autoSettled) {
-        this._autoSettled = true
-        clearTimeout(this._autoTimer)
-        this._autoTimer = null
-        this.logFn('Socket.IO 初始化失败，切换到原始 WebSocket')
-        this.connectionMode = 'websocket'
-        this.negotiatedMode = 'websocket'
-        this._connectWebSocket(this._autoServerUrl)
-        return
-      }
-      this.logFn('✗ 连接初始化错误: ' + error.message)
+      this._autoSettled = true
+      this._autoDetecting = false
+      if (this._autoTimer) clearTimeout(this._autoTimer)
+      this._autoTimer = null
+      this.logFn('✗ Socket.IO 初始化失败；已拒绝协议降级: ' + error.message, 'error')
       if (typeof this.onError === 'function') this.onError(error)
     }
-  }
-
-  _startHeartbeat() {
-    if (this.connectionMode === 'socketio') return
-    this._stopHeartbeat()
-    this.heartbeatTimer = setInterval(() => {
-      if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-        this.send('ping', { timestamp: Date.now() })
-      }
-    }, 15000)
   }
 
   _stopHeartbeat() {
@@ -363,12 +258,7 @@ class SignalingClient {
     }
 
     this._reconnectTimer = setTimeout(() => {
-      const mode = this.negotiatedMode || this.connectionMode
-      if (mode === 'socketio') {
-        this._connectSocketIO(this._reconnectServerUrl)
-      } else {
-        this._connectWebSocket(this._reconnectServerUrl)
-      }
+      this._connectSocketIO(this._reconnectServerUrl)
     }, delay)
   }
 
@@ -444,24 +334,13 @@ class SignalingClient {
   }
 
   send(type, data) {
-    if (this.connectionMode === 'websocket') {
-      if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-        const message = data ? { type: type, ...data } : { type: type }
-        this.socket.send(JSON.stringify(message))
-      }
-    } else {
-      if (this.socket && this.socket.connected) {
-        this.socket.emit(type, data)
-      }
+    if (this.socket && this.socket.connected) {
+      this.socket.emit(type, data)
     }
   }
 
   isConnected() {
-    if (this.connectionMode === 'websocket') {
-      return this.socket && this.socket.readyState === WebSocket.OPEN
-    } else {
-      return this.socket && this.socket.connected
-    }
+    return this.socket && this.socket.connected
   }
 
   disconnect() {
@@ -476,15 +355,7 @@ class SignalingClient {
       this._autoTimer = null
     }
     if (this.socket) {
-      if (this.connectionMode === 'websocket') {
-        this.socket.onopen = null
-        this.socket.onclose = null
-        this.socket.onerror = null
-        this.socket.onmessage = null
-        this.socket.close()
-      } else {
-        this.socket.disconnect()
-      }
+      this.socket.disconnect()
       this.socket = null
       this._manualDisconnect = false
       this.logFn('已断开服务器连接')

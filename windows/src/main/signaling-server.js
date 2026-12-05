@@ -95,9 +95,11 @@ class SignalingServer {
         });
 
         this.socket.on('connect_error', (error) => {
+          const authRejected = error?.data?.code === 'AUTH_REQUIRED' || /认证失败|token无效|AUTH_REQUIRED/i.test(error?.message || '');
           this.isConnected = false;
-          this._log('error', '信令服务器连接失败:', error.message);
-          settle({ success: false, error: error.message });
+          this._log(authRejected ? 'error' : 'warn', authRejected ? '信令认证失败，已停止自动重连' : '信令服务器连接失败:', error.message);
+          if (authRejected && this.socket) this.socket.disconnect();
+          settle({ success: false, error: authRejected ? '信令认证失败' : error.message });
         });
 
         this.socket.on('disconnect', (reason) => {
