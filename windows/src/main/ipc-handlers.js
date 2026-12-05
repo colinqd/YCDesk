@@ -118,9 +118,10 @@ function init(deviceIdParam, loggerParam) {
 
   ipcController.register(mainOnlySafeIpcHandler, log, logger)
 
-  ipcClipboard.register(safeIpcHandler, log)
-
-  ipcFileTransfer.register(safeIpcHandler, log)
+  // Clipboard and file-transfer controls exist in remote.html and are not part
+  // of the main-window UI. Keep these privileged host operations remote-only.
+  ipcClipboard.register(remoteOnlySafeIpcHandler, log)
+  ipcFileTransfer.register(remoteOnlySafeIpcHandler, log)
 
   ipcAutoStart.register(mainOnlySafeIpcHandler, log, { elevationManager })
   ipcAutoConnect.register(mainOnlySafeIpcHandler, log)
