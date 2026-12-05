@@ -1,5 +1,6 @@
 const { BrowserWindow, Tray, Menu, nativeImage, app, dialog } = require('electron')
 const path = require('path')
+const { installWindowNavigationGuards } = require('./window-navigation-guard')
 const autoUnlockService = require('./auto-unlock-service')
 const { createLogger } = require('./logger')
 
@@ -49,6 +50,7 @@ function createMainWindow() {
     skipTaskbar: false
   })
 
+  installWindowNavigationGuards(mainWindow)
   mainWindow.loadFile('index.html')
 
   autoUnlockService.setMainWindow(mainWindow)
@@ -157,6 +159,7 @@ function createRemoteWindow() {
     skipTaskbar: true
   })
 
+  installWindowNavigationGuards(remoteWindow)
   remoteWindow.loadFile('remote.html')
 
   remoteWindow.once('ready-to-show', () => {

@@ -36,6 +36,7 @@ const ipcService = require('./ipc/ipc-service')
 const ipcDeviceList = require('./ipc/ipc-device-list')
 const ipcAutoStart = require('./ipc/ipc-auto-start')
 const ipcAutoConnect = require('./ipc/ipc-auto-connect')
+const { isAuthorizedIpcSender } = require('./ipc-sender-authorization')
 
 let deviceId = null
 let logger = null
@@ -48,8 +49,11 @@ function log(level, message, data) {
   }
 }
 
-function safeIpcHandler(handler, handlerName) {
+function safeIpcHandler(handler, handlerName, allowedWindow = 'either') {
   return async (event, ...args) => {
+    if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, allowedWindow)) {
+      return { success: false, error: 'UNAUTHORIZED_IPC_SENDER' }
+    }
     try {
       return await handler(event, ...args)
     } catch (error) {
@@ -58,6 +62,9 @@ function safeIpcHandler(handler, handlerName) {
     }
   }
 }
+
+const mainOnlySafeIpcHandler = (handler, handlerName) => safeIpcHandler(handler, handlerName, 'main')
+const remoteOnlySafeIpcHandler = (handler, handlerName) => safeIpcHandler(handler, handlerName, 'remote')
 
 function init(deviceIdParam, loggerParam) {
   deviceId = deviceIdParam
@@ -82,7 +89,7 @@ function init(deviceIdParam, loggerParam) {
   })
   ipcMain.handle('reset-remote-input-state', async (event) => {
     const mainWindow = getMainWindow()
-    if (!mainWindow || event.sender !== mainWindow.webContents) {
+    if (!mainWindow || mainWindow.isDestroyed?.() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
       return { success: false, error: '未授权的输入状态重置' }
     }
     inputHandler.resetAllInputState()
@@ -90,29 +97,30 @@ function init(deviceIdParam, loggerParam) {
   })
   createTray()
 
-  ipcDevice.register(deviceId, logger, safeIpcHandler,
+  ipcDevice.register(deviceId, logger, mainOnlySafeIpcHandler,
     (newId) => signalingServer.updateDeviceId(newId))
-  ipcScreen.register(safeIpcHandler, log)
-  ipcWindow.register(safeIpcHandler, {
+  ipcScreen.register(mainOnlySafeIpcHandler, log)
+  ipcWindow.register(mainOnlySafeIpcHandler, {
     minimizeMainWindow, maximizeMainWindow, closeMainWindow, showMainWindow
   })
-  ipcWindowMsg.register(safeIpcHandler, getRemoteWindow, getMainWindow, log, { createRemoteWindow })
-  ipcInput.register(safeIpcHandler, log, getMainWindow, inputHandler)
+  ipcWindowMsg.register(safeIpcHandler, getRemoteWindow, getMainWindow, log, { createRemoteWindow }, mainOnlySafeIpcHandler, remoteOnlySafeIpcHandler)
+  ipcInput.register(safeIpcHandler, log, getMainWindow, inputHandler, getRemoteWindow, isAuthorizedIpcSender)
   ipcAuth.register(safeIpcHandler, authManager, getMainWindow)
 
-  ipcDirectConnection.register(safeIpcHandler, {
+  ipcDirectConnection.register(mainOnlySafeIpcHandler, {
     getLocalIps, startDirectServerImpl, stopDirectServerImpl,
     connectDirectClientImpl, sendDirectMessageImpl, closeDirectConnectionImpl
   }, inputHandler)
 
-  ipcSignaling.register(safeIpcHandler, log, getMainWindow, signalingServer, inputHandler)
+  ipcSignaling.register(mainOnlySafeIpcHandler, log, getMainWindow, signalingServer, inputHandler)
 
-  ipcService.register(safeIpcHandler, log)
-  ipcDeviceList.register(safeIpcHandler, getDeviceListManager, log)
-  ipcAutoStart.register(safeIpcHandler, log)
-  ipcAutoConnect.register(safeIpcHandler, log)
+  ipcService.register(mainOnlySafeIpcHandler, log)
+  ipcDeviceList.register(mainOnlySafeIpcHandler, getDeviceListManager, log)
+  ipcAutoStart.register(mainOnlySafeIpcHandler, log)
+  ipcAutoConnect.register(mainOnlySafeIpcHandler, log)
 
   ipcMain.on('set-log-role', (event, role) => {
+    if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'main')) return
     if (logger && logger.setRole) logger.setRole(role)
   })
 }

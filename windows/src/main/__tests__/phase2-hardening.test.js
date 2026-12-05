@@ -443,9 +443,28 @@ describe('Phase 2 核心链路加固与架构收敛验证', () => {
       const originalLoad = Module._load
       delete require.cache[ipcHandlersPath]
 
+      const mockMainFrame = {}
+      const mockMainWindow = {
+        webContents: { mainFrame: mockMainFrame, isDestroyed: () => false },
+        isDestroyed: () => false
+      }
+      const mockRemoteFrame = {}
+      const mockRemoteWindow = {
+        webContents: { mainFrame: mockRemoteFrame, isDestroyed: () => false },
+        isDestroyed: () => false
+      }
       const mocks = { electron: mockElectron }
       for (const dep of subDeps) {
         mocks[dep] = noopModule
+      }
+      mocks['./window-manager'] = {
+        getMainWindow: () => mockMainWindow,
+        getRemoteWindow: () => mockRemoteWindow,
+        minimizeMainWindow: () => {},
+        maximizeMainWindow: () => {},
+        closeMainWindow: () => {},
+        showMainWindow: () => {},
+        createRemoteWindow: () => mockRemoteWindow
       }
 
       Module._load = function (request) {
@@ -473,7 +492,7 @@ describe('Phase 2 核心链路加固与架构收敛验证', () => {
       }
 
       expect(typeof onListeners['watchdog-status-response']).toBe('function')
-      onListeners['watchdog-status-response'](null, {
+      onListeners['watchdog-status-response']({ sender: mockRemoteWindow.webContents, senderFrame: mockRemoteFrame }, {
         connected: true,
         dataChannelOpen: true,
         disconnected: false,
@@ -485,6 +504,23 @@ describe('Phase 2 核心链路加固与架构收敛验证', () => {
       expect(global.connectionHealthCache.disconnected).toBe(false)
       expect(global.connectionHealthCache.connectionState).toBe('connected')
       expect(global.connectionHealthCache.lastUpdated).toBeGreaterThan(0)
+
+      global.connectionHealthCache = {
+        connected: false,
+        dataChannelOpen: false,
+        disconnected: true,
+        connectionState: 'new',
+        lastUpdated: 0
+      }
+      onListeners['watchdog-status-response']({ sender: mockMainWindow.webContents, senderFrame: mockMainFrame }, {
+        connected: true,
+        dataChannelOpen: true,
+        disconnected: false,
+        connectionState: 'connected'
+      })
+      expect(global.connectionHealthCache.connected).toBe(false)
+      expect(global.connectionHealthCache.dataChannelOpen).toBe(false)
+      expect(global.connectionHealthCache.lastUpdated).toBe(0)
       delete global.connectionHealthCache
     })
   })

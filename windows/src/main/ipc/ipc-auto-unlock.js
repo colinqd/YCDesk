@@ -1,4 +1,5 @@
 const { ipcMain } = require('electron')
+const { isAuthorizedIpcSender } = require('../ipc-sender-authorization')
 
 function register(safeHandler, credentialsManager, logFn, getMainWindow, ipcMainOverride) {
   const ipc = ipcMainOverride || ipcMain
@@ -41,6 +42,7 @@ function register(safeHandler, credentialsManager, logFn, getMainWindow, ipcMain
   }, 'auto-unlock-clear-password'))
 
   ipc.on('set-log-role', (event, role) => {
+    if (!isAuthorizedIpcSender(event, getMainWindow, null, 'main')) return
     try {
       if (logFn && logFn.setRole) {
         logFn.setRole(role)

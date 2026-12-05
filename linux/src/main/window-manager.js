@@ -1,5 +1,6 @@
 const { BrowserWindow, Tray, Menu, nativeImage, app, dialog } = require('electron')
 const path = require('path')
+const { installWindowNavigationGuards } = require('./window-navigation-guard')
 
 let mainWindow = null
 let remoteWindow = null
@@ -27,6 +28,7 @@ function createMainWindow() {
     autoHideMenuBar: true
   })
 
+  installWindowNavigationGuards(mainWindow)
   mainWindow.loadFile('index.html')
 
   mainWindow.once('ready-to-show', () => {
@@ -118,6 +120,7 @@ function createRemoteWindow() {
     fullscreen: false
   })
 
+  installWindowNavigationGuards(remoteWindow)
   remoteWindow.loadFile('remote.html')
 
   remoteWindow.once('ready-to-show', () => {

@@ -1,9 +1,11 @@
 const { ipcMain } = require('electron')
+const { isAuthorizedIpcSender } = require('../ipc-sender-authorization')
 const fs = require('fs')
 const DIAG_FILE = 'C:\\ProgramData\\YCDesk\\diag_ipc_input.log'
 
-function register(safeHandler, logFn, getMainWindow, inputHandler) {
+function register(safeHandler, logFn, getMainWindow, inputHandler, getRemoteWindow, senderAuthorizer = isAuthorizedIpcSender) {
   ipcMain.on('remote-input', (event, inputData) => {
+    if (!senderAuthorizer(event, getMainWindow, getRemoteWindow, 'either')) return
     try {
       const inputType = inputData && inputData.inputType
       const type = inputData && inputData.type
@@ -26,6 +28,7 @@ function register(safeHandler, logFn, getMainWindow, inputHandler) {
   })
 
   ipcMain.on('remote-window-ready', (event) => {
+    if (!senderAuthorizer(event, getMainWindow, getRemoteWindow, 'either')) return
     try {
       logFn('debug', '收到远程窗口准备就绪信号')
       const mainWindow = getMainWindow()
