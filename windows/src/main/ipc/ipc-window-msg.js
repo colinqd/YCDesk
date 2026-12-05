@@ -1,4 +1,5 @@
 const { ipcMain } = require('electron')
+const { isAuthorizedIpcSender } = require('../ipc-sender-authorization')
 
 function register(safeHandler, getRemoteWindow, getMainWindow, logFn, windowManager) {
   let remoteStreamInfo = null
@@ -29,16 +30,19 @@ function register(safeHandler, getRemoteWindow, getMainWindow, logFn, windowMana
   }, 'send-to-main-window'))
 
   ipcMain.on('send-signaling-offer', (event, data) => {
+    if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'either')) return
     try { forwardToMain(getMainWindow(), 'send-signaling-offer', data) } catch (e) {
       logFn('error', 'send-signaling-offer handler error', { error: e.message })
     }
   })
   ipcMain.on('send-signaling-answer', (event, data) => {
+    if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'either')) return
     try { forwardToMain(getMainWindow(), 'send-signaling-answer', data) } catch (e) {
       logFn('error', 'send-signaling-answer handler error', { error: e.message })
     }
   })
   ipcMain.on('send-signaling-ice-candidate', (event, data) => {
+    if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'either')) return
     try { forwardToMain(getMainWindow(), 'send-signaling-ice-candidate', data) } catch (e) {
       logFn('error', 'send-signaling-ice-candidate handler error', { error: e.message })
     }
