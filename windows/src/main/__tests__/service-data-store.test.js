@@ -15,7 +15,7 @@ describe('YCDesk shared ProgramData store ACL', () => {
     })
 
     expect(calls).toHaveLength(4)
-    expect(path.basename(calls[0].command).toLowerCase()).toBe('icacls.exe')
+    expect(path.win32.basename(calls[0].command).toLowerCase()).toBe('icacls.exe')
     expect(calls.map(call => call.args.slice(1))).toEqual([
       ['/reset'],
       ['/inheritance:r'],
