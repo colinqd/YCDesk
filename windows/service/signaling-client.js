@@ -9,7 +9,7 @@ class ServiceSignalingClient {
   constructor(options = {}) {
     this.deviceId = options.deviceId || ''
     this.serverUrl = options.serverUrl || ''
-    this.authToken = options.authToken || process.env.YC_DESK_AUTH_TOKEN || null
+    this.authToken = options.authToken || null
     this.logger = options.logger || console
     this.socket = null
     this.isConnected = false
@@ -32,7 +32,7 @@ class ServiceSignalingClient {
     }
 
     if (!this.authToken || Buffer.byteLength(String(this.authToken), 'utf8') < 32) {
-      this.logger.error('未配置有效的 YC_DESK_AUTH_TOKEN（至少 32 字节）')
+      this.logger.error('未配置有效的服务认证凭据（至少 32 字节）')
       return false
     }
 
