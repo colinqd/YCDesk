@@ -47,6 +47,7 @@ const ipcClipboard = require('./ipc/ipc-clipboard')
 const ipcFileTransfer = require('./ipc/ipc-file-transfer')
 const ipcAutoConnect = require('./ipc/ipc-auto-connect')
 const ipcAutoStart = require('./ipc/ipc-auto-start')
+const { isAuthorizedIpcSender } = require('./ipc-sender-authorization')
 
 let deviceId = null
 let logger = null
@@ -59,8 +60,11 @@ function log(level, message, data) {
   }
 }
 
-function safeIpcHandler(handler, handlerName) {
+function safeIpcHandler(handler, handlerName, allowedWindow = 'either') {
   return async (event, ...args) => {
+    if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, allowedWindow)) {
+      return { success: false, error: 'UNAUTHORIZED_IPC_SENDER' }
+    }
     try {
       return await handler(event, ...args)
     } catch (error) {
@@ -69,6 +73,8 @@ function safeIpcHandler(handler, handlerName) {
     }
   }
 }
+
+const mainOnlySafeIpcHandler = (handler, handlerName) => safeIpcHandler(handler, handlerName, 'main')
 
 function init(deviceIdParam, loggerParam) {
   deviceId = deviceIdParam
@@ -81,42 +87,42 @@ function init(deviceIdParam, loggerParam) {
 
   signalingServer.init(deviceId, logger)
 
-  ipcDevice.register(deviceId, logger, safeIpcHandler,
+  ipcDevice.register(deviceId, logger, mainOnlySafeIpcHandler,
     (newId) => signalingServer.updateDeviceId(newId))
-  ipcScreen.register(safeIpcHandler, log)
-  ipcWindow.register(safeIpcHandler, {
+  ipcScreen.register(mainOnlySafeIpcHandler, log)
+  ipcWindow.register(mainOnlySafeIpcHandler, {
     minimizeMainWindow, maximizeMainWindow, closeMainWindow, showMainWindow
   })
   ipcWindowMsg.register(safeIpcHandler, getRemoteWindow, getMainWindow, log, { createRemoteWindow })
-  ipcInput.register(safeIpcHandler, log, getMainWindow, inputHandler)
+  ipcInput.register(safeIpcHandler, log, getMainWindow, inputHandler, getRemoteWindow, isAuthorizedIpcSender)
   ipcAuth.register(safeIpcHandler, authManager, getMainWindow)
 
-  ipcDirectConnection.register(safeIpcHandler, {
+  ipcDirectConnection.register(mainOnlySafeIpcHandler, {
     getLocalIps, startDirectServerImpl, stopDirectServerImpl,
     connectDirectClientImpl, sendDirectMessageImpl, closeDirectConnectionImpl
   }, inputHandler)
 
-  ipcSignaling.register(safeIpcHandler, log, getMainWindow, signalingServer, inputHandler)
+  ipcSignaling.register(mainOnlySafeIpcHandler, log, getMainWindow, signalingServer, inputHandler)
 
   const serviceIntegration = getServiceIntegration({ logger })
 
-  ipcService.register(safeIpcHandler, serviceIntegration, getMainWindow, getRemoteWindow, log)
+  ipcService.register(mainOnlySafeIpcHandler, serviceIntegration, getMainWindow, getRemoteWindow, log)
 
-  ipcTestUnlock.register(safeIpcHandler, log, testUnlockLogger, getServiceIntegration, SERVICE_STATE, inputHandler)
+  ipcTestUnlock.register(mainOnlySafeIpcHandler, log, testUnlockLogger, getServiceIntegration, SERVICE_STATE, inputHandler)
 
-  ipcCredProvider.register(safeIpcHandler, log)
-  ipcElevation.register(safeIpcHandler, elevationManager, log)
+  ipcCredProvider.register(mainOnlySafeIpcHandler, log)
+  ipcElevation.register(mainOnlySafeIpcHandler, elevationManager, log)
 
   ipcAutoUnlock.register(safeIpcHandler, credentialsManager, logger, getMainWindow)
 
-  ipcController.register(safeIpcHandler, log, logger)
+  ipcController.register(mainOnlySafeIpcHandler, log, logger)
 
   ipcClipboard.register(safeIpcHandler, log)
 
   ipcFileTransfer.register(safeIpcHandler, log)
 
-  ipcAutoStart.register(safeIpcHandler, log, { elevationManager })
-  ipcAutoConnect.register(safeIpcHandler, log)
+  ipcAutoStart.register(mainOnlySafeIpcHandler, log, { elevationManager })
+  ipcAutoConnect.register(mainOnlySafeIpcHandler, log)
 
   // Watchdog 状态更新（渲染进程汇报连接状态）
   const { ipcMain } = require('electron')
@@ -145,6 +151,7 @@ function init(deviceIdParam, loggerParam) {
     return { success: true }
   })
   ipcMain.on('watchdog-status-response', (event, status) => {
+    if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'either')) return
     try {
       if (status && typeof status === 'object') {
         const cache = global.connectionHealthCache
@@ -164,7 +171,7 @@ function init(deviceIdParam, loggerParam) {
   })
 
   const deviceListManager = getDeviceListManager({ log })
-  ipcDeviceList.register(safeIpcHandler, deviceListManager)
+  ipcDeviceList.register(mainOnlySafeIpcHandler, deviceListManager)
 }
 
 function notifyAllWindows(channel, data) {
