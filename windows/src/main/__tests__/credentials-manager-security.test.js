@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -11,7 +11,6 @@ describe('Windows credentials manager security', () => {
   beforeEach(() => {
     vi.resetModules()
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ycdesk-credentials-'))
-    state.userData = dataDir
     const CredentialsManager = require('../credentials-manager').CredentialsManager
     manager = new CredentialsManager({
       app: { isReady: () => true, getPath: () => dataDir },
