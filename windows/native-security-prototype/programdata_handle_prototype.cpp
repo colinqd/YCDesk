@@ -38,6 +38,15 @@ using LocalMemory = std::unique_ptr<void, LocalFreeDeleter>;
 using NtCreateFileFn = NTSTATUS (NTAPI*)(
     PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PLARGE_INTEGER,
     ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+using NtSetInformationFileFn = NTSTATUS (NTAPI*)(
+    HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS);
+
+struct NativeFileRenameInfo {
+  BOOLEAN ReplaceIfExists;
+  HANDLE RootDirectory;
+  ULONG FileNameLength;
+  WCHAR FileName[1];
+};
 
 std::wstring ErrorText(const wchar_t* operation) {
   return std::wstring(operation) + L" failed (Win32=" + std::to_wstring(GetLastError()) + L")";
@@ -191,17 +200,35 @@ UniqueHandle OpenRelativeFile(HANDLE directory, const std::wstring& leaf,
 
 bool RenameWithinDirectory(HANDLE file, HANDLE directory, const std::wstring& newLeaf) {
   if (!IsSafeLeafName(newLeaf)) return false;
-  const DWORD nameBytes = static_cast<DWORD>(newLeaf.size() * sizeof(WCHAR));
-  const size_t infoSize = offsetof(FILE_RENAME_INFO, FileName) + nameBytes;
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  if (!ntdll) return false;
+  FARPROC address = GetProcAddress(ntdll, "NtSetInformationFile");
+  if (!address) return false;
+  NtSetInformationFileFn setInformation = nullptr;
+  static_assert(sizeof(setInformation) == sizeof(address), "function pointer size mismatch");
+  std::memcpy(&setInformation, &address, sizeof(setInformation));
+
+  const ULONG nameBytes = static_cast<ULONG>(newLeaf.size() * sizeof(WCHAR));
+  const size_t infoSize = offsetof(NativeFileRenameInfo, FileName) + nameBytes;
   std::vector<BYTE> storage(infoSize);
-  auto* renameInfo = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
+  auto* renameInfo = reinterpret_cast<NativeFileRenameInfo*>(storage.data());
   std::memset(renameInfo, 0, storage.size());
   renameInfo->ReplaceIfExists = TRUE;
   renameInfo->RootDirectory = directory;
   renameInfo->FileNameLength = nameBytes;
   std::memcpy(renameInfo->FileName, newLeaf.data(), nameBytes);
-  return SetFileInformationByHandle(file, FileRenameInfo, renameInfo,
-      static_cast<DWORD>(infoSize)) != FALSE;
+
+  IO_STATUS_BLOCK ioStatus{};
+  constexpr FILE_INFORMATION_CLASS fileRenameInformation =
+      static_cast<FILE_INFORMATION_CLASS>(10);
+  const NTSTATUS status = setInformation(file, &ioStatus, renameInfo,
+      static_cast<ULONG>(infoSize), fileRenameInformation);
+  if (!NT_SUCCESS(status)) {
+    std::wcerr << L"NtSetInformationFile(FileRenameInformation) failed, NTSTATUS=0x"
+               << std::hex << static_cast<unsigned long>(status) << std::dec << L"\n";
+    return false;
+  }
+  return true;
 }
 
 bool WriteAll(HANDLE file, const char* bytes, DWORD length) {
