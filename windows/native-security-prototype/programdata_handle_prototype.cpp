@@ -243,6 +243,79 @@ bool ReadAll(HANDLE file, char* bytes, DWORD length) {
   return ReadFile(file, bytes, length, &read, nullptr) && read == length;
 }
 
+
+int RunCrashChild(const std::wstring& directoryPath, const std::wstring& stage) {
+  std::wstring userSid;
+  if (!GetCurrentUserSid(userSid)) return 40;
+  const std::wstring sddl = L"O:" + userSid + L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + userSid + L")";
+  PSECURITY_DESCRIPTOR rawDescriptor = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          sddl.c_str(), SDDL_REVISION_1, &rawDescriptor, nullptr)) return 41;
+  LocalMemory descriptor(rawDescriptor);
+  UniqueHandle directory(CreateFileW(directoryPath.c_str(),
+      FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (!directory || directory.get() == INVALID_HANDLE_VALUE) return 42;
+  FILE_ATTRIBUTE_TAG_INFO tag{};
+  if (!GetFileInformationByHandleEx(directory.get(), FileAttributeTagInfo, &tag, sizeof(tag)) ||
+      (tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+      (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+      !VerifyProtectedAcl(directory.get(), userSid, userSid)) return 43;
+  const std::wstring tempLeaf = stage == L"before-rename" ? L"crash-before.tmp" : L"crash-after.tmp";
+  const ACCESS_MASK access = GENERIC_READ | GENERIC_WRITE | DELETE |
+      READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE;
+  UniqueHandle temp = OpenRelativeFile(directory.get(), tempLeaf, access, FILE_CREATE, rawDescriptor);
+  if (!temp || temp.get() == INVALID_HANDLE_VALUE ||
+      !WriteAll(temp.get(), "NEW!", 4) || !FlushFileBuffers(temp.get()) ||
+      !VerifyProtectedAcl(temp.get(), userSid, userSid) ||
+      !IsRegularNonReparseFile(temp.get())) return 44;
+  if (stage == L"before-rename") ExitProcess(90);
+  if (stage != L"after-rename" ||
+      !RenameWithinDirectory(temp.get(), directory.get(), L"crash-state.dat")) return 45;
+  ExitProcess(91);
+  return 46;
+}
+
+bool RunCrashChildProcess(const std::wstring& directoryPath, const std::wstring& stage,
+                          DWORD expectedExitCode) {
+  wchar_t executable[MAX_PATH]{};
+  const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) return false;
+  std::wstring command = L"\"" + std::wstring(executable, length) +
+      L"\" --crash-child \"" + directoryPath + L"\" " + stage;
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE,
+          CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
+    std::wcerr << ErrorText(L"CreateProcessW(crash child)") << L"\n";
+    return false;
+  }
+  UniqueHandle processHandle(process.hProcess);
+  UniqueHandle threadHandle(process.hThread);
+  const DWORD wait = WaitForSingleObject(process.hProcess, 15000);
+  DWORD exitCode = STILL_ACTIVE;
+  const bool gotExit = wait == WAIT_OBJECT_0 &&
+      GetExitCodeProcess(process.hProcess, &exitCode) != FALSE;
+  if (!gotExit || exitCode != expectedExitCode) {
+    std::wcerr << L"Crash child stage " << stage << L" unexpected exit code "
+               << exitCode << L" (wait=" << wait << L")\n";
+    TerminateProcess(process.hProcess, 99);
+    return false;
+  }
+  return true;
+}
+
+bool ReadRelativeState(HANDLE directory, const std::wstring& leaf,
+                       const std::string& expected) {
+  UniqueHandle file = OpenRelativeFile(directory, leaf,
+      GENERIC_READ | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE, FILE_OPEN);
+  if (!file || file.get() == INVALID_HANDLE_VALUE || !IsRegularNonReparseFile(file.get())) return false;
+  char value[4]{};
+  return ReadAll(file.get(), value, sizeof(value)) && std::string(value, sizeof(value)) == expected;
+}
+
 int RunSelfTest() {
   std::wstring userSid;
   if (!GetCurrentUserSid(userSid)) {
@@ -420,11 +493,36 @@ int RunSelfTest() {
         }
       }
     }
+    if (result == 0) {
+      UniqueHandle initialCrashState = OpenRelativeFile(directory.get(), L"crash-initial.tmp",
+          fileAccess, FILE_CREATE, rawDescriptor);
+      if (!initialCrashState || initialCrashState.get() == INVALID_HANDLE_VALUE ||
+          !WriteAll(initialCrashState.get(), "OLD!", 4) ||
+          !FlushFileBuffers(initialCrashState.get()) ||
+          !RenameWithinDirectory(initialCrashState.get(), directory.get(), L"crash-state.dat")) {
+        std::wcerr << L"Unable to prepare crash-injection baseline\n";
+        result = 29;
+      } else if (!RunCrashChildProcess(directoryPath, L"before-rename", 90) ||
+                 !ReadRelativeState(directory.get(), L"crash-state.dat", "OLD!")) {
+        std::wcerr << L"Pre-rename process termination did not preserve the old state\n";
+        result = 30;
+      } else if (!RunCrashChildProcess(directoryPath, L"after-rename", 91) ||
+                 !ReadRelativeState(directory.get(), L"crash-state.dat", "NEW!")) {
+        std::wcerr << L"Post-rename process termination did not preserve the new state\n";
+        result = 31;
+      } else {
+        std::wcout << L"PASS: abrupt child-process termination before/after atomic rename preserves old/new complete state\n";
+      }
+    }
   }
 
   DeleteFileW((directoryPath + L"\\state.dat").c_str());
   DeleteFileW((directoryPath + L"\\initial.tmp").c_str());
   DeleteFileW((directoryPath + L"\\replacement.tmp").c_str());
+  DeleteFileW((directoryPath + L"\\crash-state.dat").c_str());
+  DeleteFileW((directoryPath + L"\\crash-initial.tmp").c_str());
+  DeleteFileW((directoryPath + L"\\crash-before.tmp").c_str());
+  DeleteFileW((directoryPath + L"\\crash-after.tmp").c_str());
   RemoveDirectoryW(directoryPath.c_str());
 
   if (result != 0) {
@@ -436,6 +534,8 @@ int RunSelfTest() {
 }
 }  // namespace
 
-int wmain() {
+int wmain(int argc, wchar_t** argv) {
+  if (argc == 4 && std::wstring(argv[1]) == L"--crash-child")
+    return RunCrashChild(argv[2], argv[3]);
   return RunSelfTest();
 }
