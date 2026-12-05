@@ -303,7 +303,7 @@ int RunServer(const std::wstring& pipeName) {
   }
   FlushFileBuffers(pipe.get());
   DisconnectNamedPipe(pipe.get());
-  std::wcout << L"PASS: creation-time protected DACL, local-only pipe, client PID, and logon SID verified\n";
+  std::wcout << L"PASS: creation-time protected DACL, local-only pipe, connected PID/process token, User SID, Logon SID, Session ID, and Authentication LUID verified\n";
   return 0;
 }
 
