@@ -16,7 +16,8 @@ const CMD_NOTIFY_WEBRTC_READY = 0x0061
 const MAX_BODY_LEN = 10 * 1024 * 1024 // 10MB 帧上限，防止异常帧导致 OOM
 const MAX_BUFFER_LEN = 16 * 1024 * 1024
 const MAX_CLIENTS = 8
-const AUTH_TIMEOUT_MS = 5000
+const MAX_PENDING_AUTH_CLIENTS = 2
+const AUTH_TIMEOUT_MS = 2000
 const AUTH_CHALLENGE = Buffer.from('YCHL')
 const AUTH_RESPONSE = Buffer.from('YCAU')
 const AUTH_ACK = Buffer.from('YCAK')
@@ -28,6 +29,7 @@ class PipeServer {
     this.server = null
     this._clients = new Set()
     this._authorizedClients = new Set()
+    this._pendingAuthClients = new Set()
     this.authKey = options.authKey || authTokenStore.loadPipeSecret()
     this._seq = 0
     this._signalingStatus = null
@@ -83,6 +85,7 @@ class PipeServer {
     }
     this._clients.clear()
     this._authorizedClients.clear()
+    this._pendingAuthClients.clear()
 
     if (this.server) {
       const server = this.server
@@ -99,12 +102,15 @@ class PipeServer {
    * 处理客户端连接
    */
   _handleClient(client) {
-    if (this._stopped || this._clients.size >= MAX_CLIENTS) {
+    if (this._stopped ||
+        this._authorizedClients.size >= MAX_CLIENTS ||
+        this._pendingAuthClients.size >= MAX_PENDING_AUTH_CLIENTS) {
       try { client.destroy() } catch (e) {}
       return
     }
 
     this._clients.add(client)
+    this._pendingAuthClients.add(client)
     let buffer = Buffer.alloc(0)
     let authenticated = false
     const nonce = crypto.randomBytes(pipeAuth.NONCE_BYTES)
@@ -122,6 +128,7 @@ class PipeServer {
       client.removeListener('error', onError)
       this._clients.delete(client)
       this._authorizedClients.delete(client)
+      this._pendingAuthClients.delete(client)
       buffer.fill(0)
       buffer = Buffer.alloc(0)
       nonce.fill(0)
@@ -155,6 +162,7 @@ class PipeServer {
         }
 
         authenticated = true
+        this._pendingAuthClients.delete(client)
         proof.fill(0)
         nonce.fill(0)
         clearTimeout(authTimer)
