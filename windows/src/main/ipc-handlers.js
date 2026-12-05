@@ -22,6 +22,7 @@ const {
   cleanup: cleanupDirectServer
 } = require('./direct-server')
 const signalingServer = require('./signaling-server')
+const authTokenStore = require('../../service/auth-token-store')
 const authManager = require('./auth-manager')
 const { getServiceIntegration, SERVICE_STATE } = require('./service-integration')
 const elevationManager = require('./elevation-manager')
@@ -124,9 +125,14 @@ function init(deviceIdParam, loggerParam) {
     if (!mainWindow || mainWindow.isDestroyed?.() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
       return { success: false, error: '未授权的信令凭据访问' }
     }
-    const token = process.env.YC_DESK_AUTH_TOKEN || ''
-    if (Buffer.byteLength(token, 'utf8') < 32) {
-      return { success: false, error: '未配置有效的 YC_DESK_AUTH_TOKEN（至少 32 字节）' }
+    let token = null
+    try {
+      token = authTokenStore.loadAuthToken()
+    } catch (e) {
+      return { success: false, error: '服务认证凭据不可用' }
+    }
+    if (!token || Buffer.byteLength(token, 'utf8') < 32) {
+      return { success: false, error: '未配置有效的服务认证凭据（至少 32 字节）' }
     }
     return { success: true, token }
   })
