@@ -1050,7 +1050,7 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
     // Soft disable: allow new attempts if controller sends fresh credentials
     if (_bAutoUnlockFailed) {
         LogToFile("GetSerialization: Auto-unlock temporarily disabled, waiting for new credentials");
-        // Allow continuation to try IPC again
+        // Allow continuation when a fresh one-shot DPAPI handoff arrives
     }
 
     // The named-pipe credential channel is intentionally retired. Read only the
@@ -1076,7 +1076,7 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
     if (bGotIpcCredentials) {
         pszUsername = pszIpcUsername;
         pszPassword = pszIpcPassword;
-        LogToFile("GetSerialization: Using IPC credentials for auto-unlock");
+        LogToFile("GetSerialization: Using DPAPI-protected credentials for auto-unlock");
     } else {
         // CRITICAL FIX: When no credentials are available, we MUST return S_OK
         // WITHOUT setting *pcpgsr to anything. This prevents the login loop!
