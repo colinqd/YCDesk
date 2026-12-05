@@ -78,7 +78,7 @@ bool VerifyPipeDacl(HANDLE pipe, const std::wstring& expectedLogonSid) {
   SECURITY_DESCRIPTOR_CONTROL control = 0;
   DWORD revision = 0;
   if (!GetSecurityDescriptorControl(rawDescriptor, &control, &revision) ||
-      (control & SE_DACL_PROTECTED) == 0 || dacl->AceCount != 2) return false;
+      (control & SE_DACL_PROTECTED) == 0 || revision != SECURITY_DESCRIPTOR_REVISION || dacl->AceCount != 2) return false;
 
   BYTE systemSidBuffer[SECURITY_MAX_SID_SIZE]{};
   DWORD systemSidSize = sizeof(systemSidBuffer);
@@ -93,11 +93,14 @@ bool VerifyPipeDacl(HANDLE pipe, const std::wstring& expectedLogonSid) {
     const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(rawAce);
     PSID aceSid = const_cast<DWORD*>(&ace->SidStart);
     if (!IsValidSid(aceSid)) return false;
+    DWORD mappedMask = ace->Mask;
+    GENERIC_MAPPING mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+    MapGenericMask(&mappedMask, &mapping);
     if (EqualSid(aceSid, systemSidBuffer)) {
-      if (ace->Mask != GENERIC_ALL) return false;
+      if (mappedMask != FILE_ALL_ACCESS) return false;
       sawSystem = true;
     } else if (SidTextEquals(aceSid, expectedLogonSid)) {
-      if (ace->Mask != (GENERIC_READ | GENERIC_WRITE)) return false;
+      if (mappedMask != (FILE_GENERIC_READ | FILE_GENERIC_WRITE)) return false;
       sawLogon = true;
     } else {
       return false;
