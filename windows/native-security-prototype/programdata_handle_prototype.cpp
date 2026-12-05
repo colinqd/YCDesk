@@ -180,6 +180,8 @@ UniqueHandle OpenRelativeFile(HANDLE directory, const std::wstring& leaf,
       FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
       nullptr, 0);
   if (!NT_SUCCESS(status) || !rawFile || rawFile == INVALID_HANDLE_VALUE) {
+    std::wcerr << L"NtCreateFile failed, NTSTATUS=0x" << std::hex
+               << static_cast<unsigned long>(status) << std::dec << L" leaf=" << leaf << L"\n";
     SetLastError(ERROR_ACCESS_DENIED);
     return UniqueHandle(INVALID_HANDLE_VALUE);
   }
