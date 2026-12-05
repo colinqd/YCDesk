@@ -1,5 +1,6 @@
 const { ipcMain } = require('electron')
 const { isAuthorizedIpcSender } = require('../ipc-sender-authorization')
+const { isAllowedCrossWindowMessage } = require('./cross-window-message-policy')
 
 function register(safeHandler, getRemoteWindow, getMainWindow, logFn, windowManager, mainOnlyHandler = safeHandler, remoteOnlyHandler = safeHandler) {
   let remoteStreamInfo = null
@@ -18,14 +19,22 @@ function register(safeHandler, getRemoteWindow, getMainWindow, logFn, windowMana
   ipcMain.handle('get-remote-stream-info', safeHandler(() => remoteStreamInfo, 'get-remote-stream-info'))
 
   ipcMain.handle('send-to-remote-window', mainOnlyHandler((event, channel, data) => {
+    if (!isAllowedCrossWindowMessage('main-to-remote', channel, data)) return false
     const w = getRemoteWindow()
-    if (w) { w.webContents.send(channel, data); return true }
+    if (w && !w.isDestroyed?.() && !w.webContents.isDestroyed?.()) {
+      w.webContents.send(channel, data)
+      return true
+    }
     return false
   }, 'send-to-remote-window'))
 
   ipcMain.handle('send-to-main-window', remoteOnlyHandler((event, channel, data) => {
+    if (!isAllowedCrossWindowMessage('remote-to-main', channel, data)) return false
     const w = getMainWindow()
-    if (w) { w.webContents.send(channel, data); return true }
+    if (w && !w.isDestroyed?.() && !w.webContents.isDestroyed?.()) {
+      w.webContents.send(channel, data)
+      return true
+    }
     return false
   }, 'send-to-main-window'))
 
@@ -50,7 +59,9 @@ function register(safeHandler, getRemoteWindow, getMainWindow, logFn, windowMana
 }
 
 function forwardToMain(mainWindow, channel, data) {
-  if (mainWindow) mainWindow.webContents.send(channel, data)
+  if (mainWindow && !mainWindow.isDestroyed?.() && !mainWindow.webContents.isDestroyed?.()) {
+    mainWindow.webContents.send(channel, data)
+  }
 }
 
 module.exports = { register }
