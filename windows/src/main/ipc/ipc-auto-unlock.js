@@ -40,7 +40,7 @@ function register(safeHandler, credentialsManager, logFn, getMainWindow, ipcMain
     }
   }, 'auto-unlock-clear-password'))
 
-  ipcMain.on('set-log-role', (event, role) => {
+  ipc.on('set-log-role', (event, role) => {
     try {
       if (logFn && logFn.setRole) {
         logFn.setRole(role)
