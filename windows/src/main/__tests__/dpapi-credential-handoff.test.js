@@ -5,6 +5,9 @@ import path from 'path'
 import { execFileSync } from 'child_process'
 
 const unlockIpcServer = require('../unlock-ipc-server')
+const systemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
+const powershellPath = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+const whoamiPath = path.join(systemRoot, 'System32', 'whoami.exe')
 
 describe('DPAPI credential handoff protection', () => {
   it('replaces inherited and explicit directory ACL entries with the exact allowlist', () => {
@@ -15,7 +18,7 @@ describe('DPAPI credential handoff protection', () => {
     })
 
     const script = invocation.args[invocation.args.indexOf('-Command') + 1]
-    expect(invocation.command).toBe('powershell.exe')
+    expect(path.basename(invocation.command).toLowerCase()).toBe('powershell.exe')
     expect(script).toContain('SetAccessRuleProtection($true, $false)')
     expect(script).toContain('RemoveAccessRuleSpecific')
     expect(script).toContain('S-1-5-18')
@@ -53,7 +56,7 @@ describe('DPAPI credential handoff protection', () => {
   it.skipIf(process.platform !== 'win32')('applies the exact DACL to a real temporary Windows directory', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ycdesk-dpapi-acl-'))
     try {
-      const identity = execFileSync('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true })
+      const identity = execFileSync(whoamiPath, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true })
       const match = identity.match(/"(S-1-5-[0-9-]+)"/)
       expect(match).not.toBeNull()
       unlockIpcServer.applyCredentialDirectoryAcl(directory, match[1])
@@ -72,7 +75,7 @@ describe('DPAPI credential handoff protection', () => {
       "$plain = [System.Security.Cryptography.ProtectedData]::Unprotect($cipher, $null, [System.Security.Cryptography.DataProtectionScope]::LocalMachine)",
       "[Console]::Out.Write([Convert]::ToBase64String($plain))"
     ].join("\n")
-    const output = execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+    const output = execFileSync(powershellPath, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
       input: encrypted.toString('base64'),
       encoding: 'utf8',
       windowsHide: true,
