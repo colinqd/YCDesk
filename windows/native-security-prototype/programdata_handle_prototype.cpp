@@ -272,8 +272,8 @@ int RunCrashChild(const std::wstring& directoryPath, const std::wstring& stage) 
       !VerifyProtectedAcl(temp.get(), userSid, userSid) ||
       !IsRegularNonReparseFile(temp.get())) return 44;
   if (stage == L"before-rename") ExitProcess(90);
-  if (stage != L"after-rename" ||
-      !RenameWithinDirectory(temp.get(), directory.get(), L"crash-state.dat")) return 45;
+  if (stage != L"after-rename") return 45;
+  if (!RenameWithinDirectory(temp.get(), directory.get(), L"crash-state.dat")) return 46;
   ExitProcess(91);
   return 46;
 }
