@@ -23,9 +23,9 @@ function waitForBytes(socket, length) {
 
 describe('YCDesk service control pipe authentication', () => {
   it.skipIf(process.platform !== 'win32')('rejects a client with an invalid HMAC proof', async () => {
-    const token = 'ycdesk-service-pipe-integration-token-0123456789'
+    const authKey = Buffer.alloc(32, 0x6a)
     const pipePath = `\\\\.\\pipe\\YCDeskPipeAuthInvalid-${process.pid}-${Date.now()}`
-    const server = new PipeServer({ pipePath, authToken: token, logger: { info() {}, warn() {}, error() {} } })
+    const server = new PipeServer({ pipePath, authKey, logger: { info() {}, warn() {}, error() {} } })
     let client
 
     try {
@@ -42,6 +42,7 @@ describe('YCDesk service control pipe authentication', () => {
     } finally {
       if (client) client.destroy()
       server.stop()
+      authKey.fill(0)
     }
   })
 
@@ -56,7 +57,7 @@ describe('YCDesk service control pipe authentication', () => {
       client = net.createConnection(pipePath)
       const challenge = await waitForBytes(client, 4 + pipeAuth.NONCE_BYTES)
       expect(challenge.subarray(0, 4).toString('ascii')).toBe('YCHL')
-      const proof = pipeAuth.createProof(token, challenge.subarray(4))
+      const proof = pipeAuth.createProof(authKey, challenge.subarray(4))
       client.write(Buffer.concat([Buffer.from('YCAU'), proof]))
       proof.fill(0)
       const ack = await waitForBytes(client, 4)
