@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 
-const { isAllowedCrossWindowMessage } = require('../cross-window-message-policy')
+const { isAllowedCrossWindowMessage } = require('../ipc/cross-window-message-policy')
 
 describe('cross-window message policy', () => {
   it('denies all cross-window forwarding until a Linux call site is explicitly approved', () => {
