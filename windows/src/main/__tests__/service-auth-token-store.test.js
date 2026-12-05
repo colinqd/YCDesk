@@ -36,7 +36,7 @@ describe('DPAPI service auth token store', () => {
         filePath,
         runExecFileSync: (command, args, options) => {
           invocation = { command, args, options }
-          return tokenBytes.toString('base64')
+          return Buffer.from(tokenBytes)
         }
       })
 
@@ -47,6 +47,46 @@ describe('DPAPI service auth token store', () => {
       expect(invocation.options.input).toBe(encrypted.toString('base64'))
     } finally {
       tokenBytes.fill(0)
+      encrypted.fill(0)
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('loads a separate 32-byte private pipe key from its protected file', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ycdesk-service-pipe-key-'))
+    const filePath = path.join(directory, 'service-pipe-auth.dat')
+    const encrypted = Buffer.from('mock-dpapi-pipe-key-ciphertext-that-is-long-enough')
+    const key = Buffer.alloc(32, 0x7c)
+    fs.writeFileSync(filePath, encrypted)
+
+    try {
+      const loaded = authTokenStore.loadPipeSecret({
+        filePath,
+        runExecFileSync: () => Buffer.from(key)
+      })
+      expect(loaded).toEqual(key)
+      expect(loaded).not.toBe(key)
+      loaded.fill(0)
+    } finally {
+      key.fill(0)
+      encrypted.fill(0)
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform !== 'win32')('round-trips the private pipe key through machine-scope DPAPI', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ycdesk-service-pipe-dpapi-'))
+    const filePath = path.join(directory, 'service-pipe-auth.dat')
+    const key = Buffer.alloc(32, 0x6d)
+    const encrypted = unlockIpcServer.protectCredentialBuffer(key)
+
+    try {
+      fs.writeFileSync(filePath, encrypted)
+      const loaded = authTokenStore.loadPipeSecret({ filePath })
+      expect(loaded).toEqual(key)
+      loaded.fill(0)
+    } finally {
+      key.fill(0)
       encrypted.fill(0)
       fs.rmSync(directory, { recursive: true, force: true })
     }
