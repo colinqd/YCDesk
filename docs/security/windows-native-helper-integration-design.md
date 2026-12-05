@@ -78,7 +78,7 @@ Do not grant `Everyone`, `Authenticated Users`, `INTERACTIVE`, or `ANONYMOUS LOG
 
 The service runs in Session 0 and must never use its own SYSTEM token as the expected interactive identity.
 
-The helper should use the Windows Terminal Services APIs to enumerate eligible sessions and obtain the corresponding user token through the LocalSystem-only session-token path. For each eligible session, extract and retain:
+The helper should use the Windows Terminal Services APIs to enumerate eligible sessions and obtain the corresponding user token through the LocalSystem-only session-token path. The token-query path requires the documented LocalSystem/`SeTcbPrivilege` conditions: enable `SE_TCB_NAME` only for the narrow token-query operation, verify the privilege is actually present, and restore the prior privilege state immediately afterward. If the privilege or token query is unavailable, fail closed rather than substituting the service token. For each eligible session, extract and retain:
 
 - Token user SID.
 - The unique logon SID from token groups marked `SE_GROUP_LOGON_ID`.
