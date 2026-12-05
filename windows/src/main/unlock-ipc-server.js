@@ -72,7 +72,7 @@ function protectCredentialBuffer(plainBuffer, runExecFileSync = execFileSync) {
     "}"
   ].join("\n");
 
-  const encoded = runExecFileSync('powershell.exe', [
+  const encoded = runExecFileSync(windowsPowerShellPath, [
     '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
   ], {
     input: plainBuffer,
