@@ -41,17 +41,26 @@ function applyCredentialDirectoryAcl(directoryPath, currentUserSid, runExecFileS
     "foreach ($rule in $verified.Access) { if ($rule.AccessControlType -ne $allow -or $rule.FileSystemRights -ne $rights -or $rule.InheritanceFlags -ne $inherit -or $rule.PropagationFlags -ne $propagation) { throw 'credential_directory_acl_rule_mismatch' } }"
   ].join("\n");
 
-  runExecFileSync(windowsPowerShellPath, [
-    '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
-  ], {
-    env: {
-      ...process.env,
-      YCDESK_ACL_PATH: directoryPath,
-      YCDESK_ACL_USER_SID: currentUserSid
-    },
-    windowsHide: true,
-    stdio: 'ignore'
-  });
+  try {
+    runExecFileSync(windowsPowerShellPath, [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
+    ], {
+      env: {
+        ...process.env,
+        YCDESK_ACL_PATH: directoryPath,
+        YCDESK_ACL_USER_SID: currentUserSid
+      },
+      encoding: 'utf8',
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 64 * 1024
+    })
+  } catch (error) {
+    const detail = Buffer.isBuffer(error.stderr)
+      ? error.stderr.toString('utf8')
+      : String(error.stderr || error.message || '')
+    throw new Error(`credential_directory_acl_apply_failed: ${detail.slice(0, 1200)}`)
+  }
 }
 
 function protectCredentialBuffer(plainBuffer, runExecFileSync = execFileSync) {
