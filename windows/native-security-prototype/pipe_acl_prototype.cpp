@@ -25,6 +25,12 @@ class RevertImpersonation final {
  public:
   ~RevertImpersonation() { if (active_) RevertToSelf(); }
   void activate() noexcept { active_ = true; }
+  bool revertNow() noexcept {
+    if (!active_) return true;
+    if (!RevertToSelf()) return false;
+    active_ = false;
+    return true;
+  }
   RevertImpersonation() = default;
   RevertImpersonation(const RevertImpersonation&) = delete;
   RevertImpersonation& operator=(const RevertImpersonation&) = delete;
@@ -184,6 +190,13 @@ int RunServer(const std::wstring& pipeName) {
   if (!GetLogonSidString(threadToken.get(), clientLogonSid) || clientLogonSid != expectedLogonSid) {
     std::wcerr << L"Connected client logon SID did not match the pipe DACL identity\n";
     return 19;
+  }
+  // Do not continue protocol processing while impersonating the client.
+  // Check the explicit revert result; the RAII destructor remains a fallback
+  // for all early-return paths.
+  if (!revert.revertNow()) {
+    std::wcerr << Win32Error(L"RevertToSelf") << L"\n";
+    return 22;
   }
 
   char request[4]{};
