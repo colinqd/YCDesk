@@ -1,4 +1,8 @@
 import { describe, it, expect } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { execFileSync } from 'child_process'
 
 const unlockIpcServer = require('../unlock-ipc-server')
 
@@ -44,6 +48,39 @@ describe('DPAPI credential handoff protection', () => {
     expect(invocation.args.join(' ')).not.toContain('SecretPass')
     expect(invocation.options.input).toBe(plaintext)
     expect(result).toEqual(ciphertext)
+  })
+
+  it.skipIf(process.platform !== 'win32')('applies the exact DACL to a real temporary Windows directory', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ycdesk-dpapi-acl-'))
+    try {
+      const identity = execFileSync('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true })
+      const match = identity.match(/"(S-1-5-[0-9-]+)"/)
+      expect(match).not.toBeNull()
+      unlockIpcServer.applyCredentialDirectoryAcl(directory, match[1])
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform !== 'win32')('round-trips the protected payload through machine-scope DPAPI', () => {
+    const plaintext = Buffer.from('ycdesk-dpapi-roundtrip\\0', 'utf16le')
+    const encrypted = unlockIpcServer.protectCredentialBuffer(plaintext)
+    const script = [
+      "Add-Type -AssemblyName System.Security",
+      "$encoded = [Console]::In.ReadToEnd()",
+      "$cipher = [Convert]::FromBase64String($encoded)",
+      "$plain = [System.Security.Cryptography.ProtectedData]::Unprotect($cipher, $null, [System.Security.Cryptography.DataProtectionScope]::LocalMachine)",
+      "[Console]::Out.Write([Convert]::ToBase64String($plain))"
+    ].join("\\n")
+    const output = execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+      input: encrypted.toString('base64'),
+      encoding: 'utf8',
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'ignore']
+    }).trim()
+    expect(Buffer.from(output, 'base64')).toEqual(plaintext)
+    encrypted.fill(0)
+    plaintext.fill(0)
   })
 
   it('rejects malformed DPAPI output', () => {
