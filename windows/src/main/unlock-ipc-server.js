@@ -5,7 +5,7 @@ const { execFileSync } = require('child_process')
 
 const logger = createLogger()
 
-function protectCredentialBuffer(plainBuffer) {
+function protectCredentialBuffer(plainBuffer, runExecFileSync = execFileSync) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     "Add-Type -AssemblyName System.Security",
@@ -23,7 +23,7 @@ function protectCredentialBuffer(plainBuffer) {
     "}"
   ].join("\n");
 
-  const encoded = execFileSync('powershell.exe', [
+  const encoded = runExecFileSync('powershell.exe', [
     '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
   ], {
     input: plainBuffer,
@@ -180,4 +180,7 @@ class UnlockIpcServer {
   }
 }
 
-module.exports = new UnlockIpcServer()
+const unlockIpcServer = new UnlockIpcServer()
+unlockIpcServer.protectCredentialBuffer = protectCredentialBuffer
+
+module.exports = unlockIpcServer
