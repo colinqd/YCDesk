@@ -1135,10 +1135,10 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
         _bHasAttemptedAutoUnlock = true;
         _nEmptyPasswordCount = 0;
         _bAutoUnlockFailed = false;
-        DeleteFileW(L"C:\\ProgramData\\YCDesk\\unlock_ready.flag");
+        // The one-shot marker was already consumed through its verified handle.
     } else {
-        DeleteFileW(L"C:\\ProgramData\\YCDesk\\unlock_ready.flag");
-        DeleteFileW(L"C:\\ProgramData\\YCDesk\\unlock_creds.dat");
+        // Do not delete either path here: failed validation must not re-resolve
+        // an attacker-replaceable path after the original handle was closed.
         LogToFile("GetSerialization: no valid DPAPI-protected credential handoff; manual sign-in required");
     }
 
