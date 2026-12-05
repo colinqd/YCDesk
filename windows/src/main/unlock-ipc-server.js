@@ -145,6 +145,10 @@ class UnlockIpcServer {
       }
 
       fs.mkdirSync(flagDir, { recursive: true })
+      const flagDirStats = fs.lstatSync(flagDir)
+      if (!flagDirStats.isDirectory() || flagDirStats.isSymbolicLink()) {
+        throw new Error('credential_directory_not_a_real_directory')
+      }
 
       // Grant access only to the current interactive user, SYSTEM (Credential Provider),
       // and local Administrators. Any ACL failure aborts before a password is written.
