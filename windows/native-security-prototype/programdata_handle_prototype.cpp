@@ -378,7 +378,7 @@ int RunSelfTest() {
     // Negative fixture: even the expected principals and access masks must be
     // rejected when ACE inheritance flags are present on the protected DACL.
     if (result == 0) {
-      const std::wstring inheritedPath = directoryPath + L"\acl-inheritance-probe";
+      const std::wstring inheritedPath = directoryPath + L"\\acl-inheritance-probe";
       const std::wstring inheritedSddl = L"O:" + userSid +
           L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + userSid + L")";
       PSECURITY_DESCRIPTOR inheritedRaw = nullptr;
