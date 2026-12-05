@@ -3,11 +3,13 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFileSync } from 'child_process'
+import { fileURLToPath } from 'url'
 
 const authTokenStore = require('../../../service/auth-token-store')
 const unlockIpcServer = require('../unlock-ipc-server')
 const systemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
 const powershellPath = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+const testDirectory = path.dirname(fileURLToPath(import.meta.url))
 
 describe('DPAPI service auth token store', () => {
   it('validates UTF-8 token bytes and minimum length', () => {
@@ -78,7 +80,7 @@ describe('DPAPI service auth token store', () => {
   })
 
   it.skipIf(process.platform !== 'win32')('parses the interactive token provisioning PowerShell script', () => {
-    const scriptPath = path.resolve(__dirname, '../../../service/Provision-AuthToken.ps1')
+    const scriptPath = path.resolve(testDirectory, '../../../service/Provision-AuthToken.ps1')
     const parseCommand = "[void][scriptblock]::Create([System.IO.File]::ReadAllText($env:YCDESK_SCRIPT_PATH))"
     expect(() => execFileSync(powershellPath, [
       '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', parseCommand
