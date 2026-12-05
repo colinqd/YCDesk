@@ -82,8 +82,10 @@ class UnlockIpcServer {
       for (const entry of fs.readdirSync(flagDir)) {
         if (!/^unlock_creds\\.\\d+\\.\\d+\\.tmp$/.test(entry)) continue
         const staleFile = path.join(flagDir, entry)
-        const staleSize = fs.statSync(staleFile).size
-        if (staleSize > 0) fs.writeFileSync(staleFile, Buffer.alloc(staleSize, 0))
+        const staleStats = fs.lstatSync(staleFile)
+        if (staleStats.isFile() && !staleStats.isSymbolicLink() && staleStats.size > 0) {
+          fs.writeFileSync(staleFile, Buffer.alloc(staleStats.size, 0))
+        }
         fs.unlinkSync(staleFile)
       }
 
