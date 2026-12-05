@@ -41,5 +41,7 @@ describe('watchdog status payload validation', () => {
     expect(isValidWatchdogStatus({ ...valid, dataChannelOpen: 1 })).toBe(false)
     expect(isValidWatchdogStatus({ ...valid, disconnected: null })).toBe(false)
     expect(isValidWatchdogStatus({ ...valid, connectionState: 'healthy' })).toBe(false)
+    expect(isValidWatchdogStatus({ ...valid, connected: true })).toBe(false)
+    expect(isValidWatchdogStatus({ ...valid, disconnected: true })).toBe(false)
   })
 })
