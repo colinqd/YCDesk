@@ -16,7 +16,8 @@ The ACL setup resets existing explicit and inherited ACEs before granting this a
 The following state is shared across the user/service profile boundary:
 - `device-id`
 - `auto-connect.json`
-- `service-auth.dat`
+- `service-auth.dat` (DPAPI-protected signaling token)
+- `service-pipe-auth.dat` (independent DPAPI-protected 256-bit local pipe key)
 - `service-daemon.log`
 
 On first application startup, the desktop app migrates the previous per-user device ID and auto-connect configuration into ProgramData. The old files are not deleted automatically.
@@ -31,11 +32,11 @@ Run Windows PowerShell 5.1 as the same interactive Windows user that will use YC
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ".\\Provision-AuthToken.ps1"
 ```
 
-The script prompts for the token using `Read-Host -AsSecureString`, validates 32–4096 UTF-8 bytes, protects it with Windows DPAPI `DataProtectionScope.LocalMachine`, and writes only the encrypted blob to:
+The script prompts for the token using `Read-Host -AsSecureString`, validates 32–4096 UTF-8 bytes, protects it with Windows DPAPI `DataProtectionScope.LocalMachine`, generates a separate random 256-bit pipe-authentication key, and writes only encrypted blobs to:
 
-`%ProgramData%\\YCDesk\\service-auth.dat`
+`%ProgramData%\\YCDesk\\service-auth.dat` and `%ProgramData%\\YCDesk\\service-pipe-auth.dat`
 
-The encrypted file receives a restrictive DACL for the interactive user, SYSTEM, and local Administrators. The script does not print the token or place it in process arguments/environment variables.
+Both encrypted files receive restrictive DACLs for the interactive user, SYSTEM, and local Administrators. The script does not print the token or place it in process arguments/environment variables. The pipe key is independent of the signaling token and is never returned to the renderer.
 
 After provisioning or rotating the token, restart both YCDesk and `YCDeskService`. Both processes load the token from the DPAPI store at startup.
 
@@ -47,7 +48,7 @@ Do not change the service logon account without redesigning the ProgramData ACL 
 
 ## Service control pipe
 
-The `YCDeskServiceControl` named pipe now uses an HMAC-SHA256 challenge-response handshake based on the DPAPI-protected service token. No status or notification messages are processed or sent to unauthenticated clients. The challenge has a five-second timeout and the server limits concurrent clients.
+The `YCDeskServiceControl` named pipe now uses an HMAC-SHA256 challenge-response handshake based on the independent DPAPI-protected pipe key. The signaling token exposed to the renderer is not used as the pipe key. No status or notification messages are processed or sent to unauthenticated clients. The challenge has a five-second timeout and the server limits concurrent clients.
 
 The pipe still uses Node's named-pipe server and does not yet have an explicit Windows pipe DACL. HMAC authentication protects protocol data from clients that cannot read the protected token; a local denial-of-service risk from opening connections remains a deployment review item.
 
