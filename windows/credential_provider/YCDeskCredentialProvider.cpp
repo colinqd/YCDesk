@@ -1,6 +1,7 @@
 
 #include "YCDeskCredentialProvider.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 #include <string>
 #ifndef _WIN32_WINNT
