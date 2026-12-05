@@ -346,6 +346,80 @@ int RunSelfTest() {
         DeleteFileW(hardLinkPath.c_str());
       }
     }
+    if (result == 0) {
+      const std::wstring externalTarget = std::wstring(tempPath) + L"YCDesk-Handle-Prototype-External-" +
+          std::to_wstring(GetCurrentProcessId()) + L".txt";
+      const std::wstring linkPath = directoryPath + L"\\reparse-link.dat";
+      UniqueHandle target(CreateFileW(externalTarget.c_str(), GENERIC_WRITE, 0, nullptr,
+          CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+      if (!target || target.get() == INVALID_HANDLE_VALUE || !WriteAll(target.get(), "OUT!", 4)) {
+        std::wcerr << L"Unable to prepare external reparse target\\n";
+        result = 21;
+      } else {
+        target.reset();
+        if (!CreateSymbolicLinkW(linkPath.c_str(), externalTarget.c_str(),
+                SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+          const DWORD error = GetLastError();
+          if (error == ERROR_PRIVILEGE_NOT_HELD || error == ERROR_INVALID_PARAMETER) {
+            std::wcout << L"SKIP: symlink creation unavailable in this Windows runner (error="
+                       << error << L")\\n";
+          } else {
+            std::wcerr << L"CreateSymbolicLinkW failed: " << error << L"\\n";
+            result = 22;
+          }
+        } else {
+          UniqueHandle link = OpenRelativeFile(directory.get(), L"reparse-link.dat",
+              FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE, FILE_OPEN);
+          FILE_ATTRIBUTE_TAG_INFO linkTag{};
+          if (!link || link.get() == INVALID_HANDLE_VALUE ||
+              !GetFileInformationByHandleEx(link.get(), FileAttributeTagInfo, &linkTag, sizeof(linkTag)) ||
+              (linkTag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 ||
+              IsRegularNonReparseFile(link.get())) {
+            std::wcerr << L"Reparse point was not opened and rejected as expected\\n";
+            result = 23;
+          }
+          link.reset();
+          DeleteFileW(linkPath.c_str());
+        }
+      }
+      DeleteFileW(externalTarget.c_str());
+    }
+    if (result == 0) {
+      const std::wstring movedDirectory = directoryPath + L".moved";
+      const std::wstring movedProbe = movedDirectory + L"\\race-probe.dat";
+      const std::wstring decoyProbe = directoryPath + L"\\race-probe.dat";
+      if (!MoveFileExW(directoryPath.c_str(), movedDirectory.c_str(), MOVEFILE_WRITE_THROUGH)) {
+        std::wcerr << ErrorText(L"MoveFileExW(trusted directory)") << L"\\n";
+        result = 24;
+      } else if (!CreateDirectoryW(directoryPath.c_str(), nullptr)) {
+        std::wcerr << ErrorText(L"CreateDirectoryW(decoy)") << L"\\n";
+        result = 25;
+        MoveFileExW(movedDirectory.c_str(), directoryPath.c_str(), MOVEFILE_WRITE_THROUGH);
+      } else {
+        {
+          UniqueHandle probe = OpenRelativeFile(directory.get(), L"race-probe.dat", fileAccess,
+              FILE_CREATE, rawDescriptor);
+          if (!probe || probe.get() == INVALID_HANDLE_VALUE ||
+              !WriteAll(probe.get(), "SAFE", 4) || !FlushFileBuffers(probe.get())) {
+            std::wcerr << L"Handle-relative open after directory path replacement failed\\n";
+            result = 26;
+          }
+        }
+        const DWORD movedAttributes = GetFileAttributesW(movedProbe.c_str());
+        const DWORD decoyAttributes = GetFileAttributesW(decoyProbe.c_str());
+        if (result == 0 && (movedAttributes == INVALID_FILE_ATTRIBUTES ||
+            decoyAttributes != INVALID_FILE_ATTRIBUTES)) {
+          std::wcerr << L"Handle-relative open followed the replaced path instead of the trusted directory handle\\n";
+          result = 27;
+        }
+        DeleteFileW(movedProbe.c_str());
+        RemoveDirectoryW(directoryPath.c_str());
+        if (!MoveFileExW(movedDirectory.c_str(), directoryPath.c_str(), MOVEFILE_WRITE_THROUGH)) {
+          std::wcerr << ErrorText(L"MoveFileExW(restore trusted directory)") << L"\\n";
+          result = 28;
+        }
+      }
+    }
   }
 
   DeleteFileW((directoryPath + L"\\state.dat").c_str());
