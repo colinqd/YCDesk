@@ -247,8 +247,7 @@ describe('service-daemon 单元测试', () => {
   // ==========================================================================
   describe('loadDeviceId()', () => {
     it('文件存在且有内容 → 返回去空格后的设备 ID', () => {
-      mockExistsSync.mockReturnValue(true)
-      mockReadFileSync.mockReturnValue('  device-abc-123  \n')
+      mockReadSharedText.mockReturnValue('  device-abc-123  \n')
 
       const result = loadDeviceId()
 
