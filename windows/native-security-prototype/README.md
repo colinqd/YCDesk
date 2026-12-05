@@ -25,18 +25,21 @@ No HMAC challenge-response, bounded stdio bridge, ProgramData file broker, insta
 
 ## ProgramData handle-access prototype
 
-The second isolated executable, ycdesk-programdata-prototype.exe, exercises a separate file-access boundary:
+The second isolated executable, `ycdesk-programdata-prototype.exe`, exercises a separate file-access boundary:
 
-- creates a temporary test directory with a protected DACL for SYSTEM, Administrators, and the current test user;
-- opens and validates the directory handle with OPEN_REPARSE_POINT semantics, checking directory type, owner, and exact protected DACL;
-- opens child files relative to that already-validated directory handle through NtCreateFile, with a restricted single-component filename and FILE_OPEN_REPARSE_POINT;
-- validates file attributes, owner, DACL, and link count on the opened handle;
-- writes and flushes through the same handle, then atomically replaces a destination through ntdll!NtSetInformationFile(FileRenameInformation), using the trusted directory handle as the rename root. The prototype uses this native API because the Win32 SetFileInformationByHandle(FileRenameInfo) path returned ERROR_INVALID_PARAMETER for the non-null RootDirectory form in the Windows CI environment; this behavior is recorded as a compatibility finding, not generalized to every Windows build.
-- reads the replacement through that same open handle detects a hard-link count greater than one, rejects a symbolic-link reparse point when the runner permits symlink creation, and renames the trusted directory while keeping its handle open to prove that a replacement at the old pathname does not redirect a handle-relative child create.
+- Creates a temporary test directory with a protected DACL for SYSTEM, Administrators, and the current test user.
+- Opens and validates the directory handle with `FILE_FLAG_OPEN_REPARSE_POINT`, checking directory type, owner, protected DACL, and exact ACE set.
+- Opens child files relative to the already-validated directory handle through `NtCreateFile`, using a restricted single-component filename and `FILE_OPEN_REPARSE_POINT`.
+- Validates file attributes, owner, DACL, reparse status, and hard-link count on the opened handle.
+- Writes and flushes through the same handle, then atomically replaces a destination through `ntdll!NtSetInformationFile(FileRenameInformation)`, using the trusted directory handle as the rename root.
+- Attempts to create a symbolic-link reparse point and verifies that the relative open returns the reparse point itself rather than following it. If the runner policy does not permit symbolic-link creation, the test prints an explicit `SKIP` marker.
+- Renames the trusted directory while keeping its handle open, creates a decoy at the old pathname, and verifies that a child created relative to the original handle appears in the renamed directory, not in the decoy.
+- Launches child processes that write and flush replacement content, then exit abruptly immediately before or immediately after the atomic rename. The parent verifies that the old complete value survives the pre-rename exit and the new complete value survives the post-rename exit.
 
-The self-test also launches a child process that writes and flushes a replacement file, then exits abruptly immediately before or immediately after the handle-relative rename. The parent verifies that the destination remains the complete old content before the rename and becomes the complete new content after the rename. This is process-termination testing only; it is not a power-loss, storage-controller-cache, kernel-crash, or filesystem-journal durability test.
+The current Windows CI run completed the ProgramData self-test successfully, including both abrupt process-termination assertions. Its logs contained no symbolic-link `SKIP` marker, so the symbolic-link case was exercised on that runner.
 
-This remains a test harness using a temporary directory under the current Windows account. It does not yet exercise the actual %ProgramData%\YCDesk directory, service-account ownership, symlink/junction/mount-point races, concurrent directory replacement, crash injection, or all supported Windows builds. It is not integrated into the Node service and is not evidence that the existing Node pathname-based access is safe.
+The process-termination test is not a power-loss, storage-controller-cache, kernel-crash, or filesystem-journal durability test.
 
+This remains a test harness using a temporary directory under the current Windows account. It does not yet exercise the actual `%ProgramData%\\YCDesk` directory, LocalSystem service identity, other user/session tokens, junction or mount-point races, concurrent adversarial replacement, or all supported Windows builds. It is not integrated into the Node service and is not evidence that the existing Node pathname-based access is safe.
 
-The ProgramData prototype currently calls the native NtSetInformationFile entry point dynamically (information class 10, FileRenameInformation) to preserve a handle-relative rename root. This is an undocumented native API boundary and is strictly prototype code; it requires additional compatibility review before any production use. Do not silently replace it with a path-based Win32 rename without re-evaluating the directory-entry race.
+The handle-relative rename uses the dynamically resolved native `NtSetInformationFile` entry point (information class 10, `FileRenameInformation`). This is an undocumented native API boundary and is strictly prototype code; it requires compatibility and threat-model review before any production use. Do not silently replace it with a path-based Win32 rename without re-evaluating the directory-entry race.
