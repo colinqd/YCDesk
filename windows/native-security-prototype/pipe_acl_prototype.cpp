@@ -23,7 +23,12 @@ using LocalMemory = std::unique_ptr<void, LocalFreeDeleter>;
 
 class RevertImpersonation final {
  public:
-  ~RevertImpersonation() { if (active_) RevertToSelf(); }
+  ~RevertImpersonation() {
+    // This executable is an isolated helper prototype: if the fallback revert
+    // fails on an early-return path, terminate rather than continue execution
+    // on a thread still impersonating an untrusted pipe client.
+    if (active_ && !RevertToSelf()) ExitProcess(ERROR_CANNOT_IMPERSONATE);
+  }
   void activate() noexcept { active_ = true; }
   bool revertNow() noexcept {
     if (!active_) return true;
