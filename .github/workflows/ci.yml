@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'security/v0.3-phase*' ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, 'security/v0.3-phase*' ]
   workflow_dispatch:
 
 permissions:
