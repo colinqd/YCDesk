@@ -144,8 +144,7 @@ function init(deviceIdParam, loggerParam) {
     return { success: true, token }
   })
   ipcMain.handle('reset-remote-input-state', async (event) => {
-    const mainWindow = getMainWindow()
-    if (!mainWindow || event.sender !== mainWindow.webContents) {
+    if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'main')) {
       return { success: false, error: '未授权的输入状态重置' }
     }
     inputHandler.resetAllInputState()
