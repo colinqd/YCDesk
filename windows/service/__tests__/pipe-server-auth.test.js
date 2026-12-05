@@ -47,9 +47,9 @@ describe('YCDesk service control pipe authentication', () => {
   })
 
   it.skipIf(process.platform !== 'win32')('accepts a client with a valid HMAC proof', async () => {
-    const token = 'ycdesk-service-pipe-integration-token-0123456789'
+    const authKey = Buffer.alloc(32, 0x6a)
     const pipePath = `\\\\.\\pipe\\YCDeskPipeAuthValid-${process.pid}-${Date.now()}`
-    const server = new PipeServer({ pipePath, authToken: token, logger: { info() {}, warn() {}, error() {} } })
+    const server = new PipeServer({ pipePath, authKey, logger: { info() {}, warn() {}, error() {} } })
     let client
 
     try {
@@ -66,6 +66,7 @@ describe('YCDesk service control pipe authentication', () => {
     } finally {
       if (client) client.destroy()
       server.stop()
+      authKey.fill(0)
     }
   })
 })
