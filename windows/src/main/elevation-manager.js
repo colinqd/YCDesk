@@ -10,6 +10,7 @@
 'use strict'
 
 const cp = require('child_process')
+const fs = require('fs')
 const path = require('path')
 const serviceInstallSecurity = require('../../service/service-install-security')
 
@@ -46,7 +47,7 @@ class ElevationManager {
 
     for (const candidate of candidates) {
       try {
-        if (require('fs').existsSync(path.join(candidate, 'service-daemon.js'))) return candidate
+        if (fs.existsSync(path.join(candidate, 'service-daemon.js'))) return candidate
       } catch (error) {}
     }
     return path.resolve(__dirname, '../../service')
