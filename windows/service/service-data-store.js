@@ -92,6 +92,7 @@ function ensureSharedDataDirectory(options = {}) {
   }
 
   const sid = options.currentUserSid || getCurrentUserSid(options.runExecFileSync)
+  if (sid === 'S-1-5-18') throw new Error('ycdesk_interactive_user_sid_required')
   applyExactAcl(SHARED_DATA_DIRECTORY, sid, true, options.runExecFileSync)
 
   for (const name of MANAGED_FILES) {
