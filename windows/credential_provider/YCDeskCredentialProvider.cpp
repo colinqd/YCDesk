@@ -62,10 +62,10 @@ static bool ReadDpapiCredentialFile(PWSTR* ppszUsername, PWSTR* ppszPassword) {
     WCHAR* payload = reinterpret_cast<WCHAR*>(output.pbData);
     const size_t charCount = output.cbData / sizeof(WCHAR);
     size_t separator = 0;
-    while (separator < charCount && payload[separator] != L'\\0') separator++;
+    while (separator < charCount && payload[separator] != L'\0') separator++;
 
     size_t passwordEnd = separator + 1;
-    while (passwordEnd < charCount && payload[passwordEnd] != L'\\0') passwordEnd++;
+    while (passwordEnd < charCount && payload[passwordEnd] != L'\0') passwordEnd++;
 
     const bool valid = separator > 0 &&
         separator < charCount - 1 &&
@@ -82,10 +82,10 @@ static bool ReadDpapiCredentialFile(PWSTR* ppszUsername, PWSTR* ppszPassword) {
 
         if (*ppszUsername && *ppszPassword) {
             CopyMemory(*ppszUsername, payload, usernameLength * sizeof(WCHAR));
-            (*ppszUsername)[usernameLength] = L'\\0';
+            (*ppszUsername)[usernameLength] = L'\0';
             CopyMemory(*ppszPassword, payload + separator + 1,
                 passwordLength * sizeof(WCHAR));
-            (*ppszPassword)[passwordLength] = L'\\0';
+            (*ppszPassword)[passwordLength] = L'\0';
         } else {
             if (*ppszUsername) CoTaskMemFree(*ppszUsername);
             if (*ppszPassword) CoTaskMemFree(*ppszPassword);
