@@ -71,7 +71,7 @@ bool SidTextEquals(PSID sid, const std::wstring& expected) {
 bool VerifyPipeDacl(HANDLE pipe, const std::wstring& expectedLogonSid) {
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR rawDescriptor = nullptr;
-  const DWORD status = GetSecurityInfo(pipe, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION,
+  const DWORD status = GetSecurityInfo(pipe, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
                                        nullptr, nullptr, &dacl, nullptr, &rawDescriptor);
   LocalMemory descriptor(rawDescriptor);
   if (status != ERROR_SUCCESS || !dacl || !rawDescriptor) return false;
