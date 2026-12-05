@@ -163,6 +163,21 @@ The final operation list must be reconciled with every current caller before imp
 
 For every opened file, validate on the opened handle: object type, reparse tag, owner, protected DACL, exact ACE set, hard-link count, file identity, and size bound. Perform the operation through that same handle. Reject symlink, junction, mount point, other reparse tags, unexpected hard links, and identity changes. For atomic replacement, preserve the previous valid file on any pre-commit failure and never use delete-then-rename.
 
+### 6.1 Existing-code migration map
+
+| Existing component | Current responsibility | Required target change |
+|---|---|---|
+| `windows/service/service-data-store.js` | Path-based shared-directory setup, read/write, and append | Replace production filesystem operations with a narrow helper client; no pathname fallback |
+| `windows/service/auth-token-store.js` | Reads both DPAPI blobs by pathname and decrypts them | Obtain the signaling-token blob through the helper; helper alone loads/retains the pipe key |
+| `windows/service/service-daemon.js` | Reads shared config and appends service logs | Start/handshake with helper; use private stdio operations for config/log access |
+| `windows/service/pipe-server.js` | Node `net.createServer()` named pipe with post-connect HMAC | Remove from production startup; native helper owns pipe creation, DACL, client identity, HMAC, and framing |
+| `windows/src/main/ipc/ipc-device.js` | Reads/writes shared `device-id` | Use fixed service-control commands; retain legacy per-user migration as read-only input |
+| `windows/src/main/ipc/ipc-auto-connect.js` | Reads/writes shared `auto-connect.json` | Use fixed service-control commands; retain legacy per-user migration as read-only input |
+| `windows/service/Provision-AuthToken.ps1` | Writes DPAPI blobs directly by path | Delegate to signed native provisioning mode over stdin |
+| `windows/service/install.js` / `elevate-cli.js` | Creates/ACLs ProgramData and installs service | Invoke the native provisioning/setup mode and verify its result; do not use Node pathname operations as the trust boundary |
+
+The migration must be atomic at the release level: the helper, Node client, Electron IPC callers, provisioning tool, and installer must agree on one protocol version. Do not ship a partial migration where the helper is present but any privileged runtime path still starts the legacy Node pipe or directly accesses managed ProgramData files.
+
 The current prototype uses undocumented `NtCreateFile` / `NtSetInformationFile` entry points. Before production use, compare a documented Win32 implementation with the native handle-relative approach, record supported Windows versions, and obtain a security review of the native API structures and rename semantics. Do not treat prototype success as proof of power-loss durability.
 
 ## 7. Failure, restart, and rollback behavior
