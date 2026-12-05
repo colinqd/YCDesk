@@ -1,6 +1,7 @@
 const { ipcMain } = require('electron')
 
-function register(safeHandler, authManager, getMainWindow) {
+function register(safeHandler, authManager, getMainWindow, ipcMainOverride) {
+  const ipc = ipcMainOverride || ipcMain
   const isAuthorizedMainFrame = (event) => {
     const mainWindow = typeof getMainWindow === 'function' ? getMainWindow() : null
     return Boolean(
@@ -18,12 +19,12 @@ function register(safeHandler, authManager, getMainWindow) {
     return handler(event, ...args)
   }, handlerName)
 
-  ipcMain.handle('set-connection-password', mainOnly((event, pwd) => authManager.setPassword(pwd), 'set-connection-password'))
-  ipcMain.handle('has-connection-password', mainOnly(() => authManager.hasPassword(), 'has-connection-password'))
-  ipcMain.handle('clear-connection-password', mainOnly(() => { authManager.clearPassword(); return { success: true } }, 'clear-connection-password'))
-  ipcMain.handle('verify-connection-password', mainOnly((event, pwd) => authManager.verifyPassword(pwd), 'verify-connection-password'))
-  ipcMain.handle('encrypt-data', mainOnly((event, params) => authManager.encrypt(params.data, params.password), 'encrypt-data'))
-  ipcMain.handle('decrypt-data', mainOnly((event, params) => authManager.decrypt(params.encryptedData, params.password), 'decrypt-data'))
+  ipc.handle('set-connection-password', mainOnly((event, pwd) => authManager.setPassword(pwd), 'set-connection-password'))
+  ipc.handle('has-connection-password', mainOnly(() => authManager.hasPassword(), 'has-connection-password'))
+  ipc.handle('clear-connection-password', mainOnly(() => { authManager.clearPassword(); return { success: true } }, 'clear-connection-password'))
+  ipc.handle('verify-connection-password', mainOnly((event, pwd) => authManager.verifyPassword(pwd), 'verify-connection-password'))
+  ipc.handle('encrypt-data', mainOnly((event, params) => authManager.encrypt(params.data, params.password), 'encrypt-data'))
+  ipc.handle('decrypt-data', mainOnly((event, params) => authManager.decrypt(params.encryptedData, params.password), 'decrypt-data'))
 }
 
 module.exports = { register }
