@@ -5,14 +5,12 @@ import path from 'path'
 
 const authTokenStore = require('../../../service/auth-token-store')
 const unlockIpcServer = require('../unlock-ipc-server')
-const systemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
-const powershellPath = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 
 describe('DPAPI service auth token store', () => {
   it('validates UTF-8 token bytes and minimum length', () => {
     expect(authTokenStore.validateTokenBytes(Buffer.from('a'.repeat(32), 'utf8'))).toBe(true)
     expect(authTokenStore.validateTokenBytes(Buffer.from('a'.repeat(31), 'utf8'))).toBe(false)
-    expect(authTokenStore.validateTokenBytes(Buffer.from('a'.repeat(32) + '\\0', 'utf8'))).toBe(false)
+    expect(authTokenStore.validateTokenBytes(Buffer.from('a'.repeat(32) + '\0', 'utf8'))).toBe(false)
     expect(authTokenStore.validateTokenBytes(Buffer.from([0xff, 0xfe, 0xfd, ...Buffer.alloc(40, 0x80)]))).toBe(false)
   })
 
