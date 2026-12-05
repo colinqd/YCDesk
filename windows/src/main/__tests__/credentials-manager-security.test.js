@@ -3,23 +3,6 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-const state = vi.hoisted(() => ({ userData: null }))
-vi.mock('electron', () => ({
-  app: {
-    isReady: () => true,
-    getPath: () => state.userData
-  },
-  safeStorage: {
-    isEncryptionAvailable: () => true,
-    encryptString: (value) => Buffer.concat([Buffer.from('encrypted:'), Buffer.from(value, 'utf8')]),
-    decryptString: (value) => {
-      const prefix = Buffer.from('encrypted:')
-      if (!value.subarray(0, prefix.length).equals(prefix)) throw new Error('invalid ciphertext')
-      return value.subarray(prefix.length).toString('utf8')
-    }
-  }
-}))
-
 describe('Windows credentials manager security', () => {
   let manager
   let dataDir
@@ -29,7 +12,19 @@ describe('Windows credentials manager security', () => {
     vi.resetModules()
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ycdesk-credentials-'))
     state.userData = dataDir
-    manager = require('../credentials-manager')
+    const CredentialsManager = require('../credentials-manager').CredentialsManager
+    manager = new CredentialsManager({
+      app: { isReady: () => true, getPath: () => dataDir },
+      safeStorage: {
+        isEncryptionAvailable: () => true,
+        encryptString: (value) => Buffer.concat([Buffer.from('encrypted:'), Buffer.from(value, 'utf8')]),
+        decryptString: (value) => {
+          const prefix = Buffer.from('encrypted:')
+          if (!value.subarray(0, prefix.length).equals(prefix)) throw new Error('invalid ciphertext')
+          return value.subarray(prefix.length).toString('utf8')
+        }
+      }
+    })
     credentialsFile = path.join(dataDir, 'data', 'credentials.json')
   })
 
