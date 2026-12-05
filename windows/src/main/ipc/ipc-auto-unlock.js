@@ -1,7 +1,15 @@
 const { ipcMain } = require('electron')
 
-function register(safeHandler, credentialsManager, logFn) {
-  ipcMain.handle('auto-unlock-get-status', safeHandler(async () => {
+function register(safeHandler, credentialsManager, logFn, getMainWindow) {
+  const isAuthorizedMainFrame = (event) => {
+    const mainWindow = typeof getMainWindow === 'function' ? getMainWindow() : null
+    return Boolean(mainWindow && !mainWindow.isDestroyed?.() && event?.sender === mainWindow.webContents && event?.senderFrame === mainWindow.webContents.mainFrame)
+  }
+  const mainOnly = (handler, handlerName) => safeHandler((event, ...args) => {
+    if (!isAuthorizedMainFrame(event)) return { success: false, error: 'UNAUTHORIZED_IPC_SENDER' }
+    return handler(event, ...args)
+  }, handlerName)
+  ipcMain.handle('auto-unlock-get-status', mainOnly(async () => {
     try {
       const passwordResult = await credentialsManager.getUnlockPassword()
       return {
@@ -13,7 +21,7 @@ function register(safeHandler, credentialsManager, logFn) {
     }
   }, 'auto-unlock-get-status'))
 
-  ipcMain.handle('auto-unlock-save-password', safeHandler(async (event, password) => {
+  ipcMain.handle('auto-unlock-save-password', mainOnly(async (event, password) => {
     try {
       return await credentialsManager.saveUnlockPassword(password, true)
     } catch (e) {
@@ -22,7 +30,7 @@ function register(safeHandler, credentialsManager, logFn) {
     }
   }, 'auto-unlock-save-password'))
 
-  ipcMain.handle('auto-unlock-clear-password', safeHandler(async () => {
+  ipcMain.handle('auto-unlock-clear-password', mainOnly(async () => {
     try {
       return await credentialsManager.clearUnlockPassword()
     } catch (e) {
