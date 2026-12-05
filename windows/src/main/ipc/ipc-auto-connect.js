@@ -2,18 +2,17 @@ const { ipcMain } = require('electron')
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
+const serviceDataStore = require('../../../service/service-data-store')
 
-const CONFIG_DIR = path.join(os.homedir(), '.ycdesk')
+const CONFIG_DIR = serviceDataStore.SHARED_DATA_DIRECTORY
 const AUTO_CONNECT_CONFIG = path.join(CONFIG_DIR, 'auto-connect.json')
+const LEGACY_AUTO_CONNECT_CONFIG = path.join(os.homedir(), '.ycdesk', 'auto-connect.json')
 
 function register(safeHandler, logFn) {
   // 保存自动连接配置
   ipcMain.handle('auto-connect:save', safeHandler(async (event, config) => {
     try {
-      if (!fs.existsSync(CONFIG_DIR)) {
-        fs.mkdirSync(CONFIG_DIR, { recursive: true })
-      }
-      fs.writeFileSync(AUTO_CONNECT_CONFIG, JSON.stringify(config, null, 2), 'utf-8')
+      serviceDataStore.writeTextAtomic('auto-connect.json', JSON.stringify(config, null, 2))
       if (logFn) logFn('info', '自动连接配置已保存', config)
       return { success: true }
     } catch (e) {
@@ -25,13 +24,9 @@ function register(safeHandler, logFn) {
   // 加载自动连接配置
   ipcMain.handle('auto-connect:load', safeHandler(async () => {
     try {
-      if (fs.existsSync(AUTO_CONNECT_CONFIG)) {
-        const data = fs.readFileSync(AUTO_CONNECT_CONFIG, 'utf-8')
-        const config = JSON.parse(data)
-        if (logFn) logFn('info', '已加载自动连接配置', config)
-        return { success: true, config }
-      }
-      return { success: true, config: null }
+      const config = loadAutoConnectConfig()
+      if (config && logFn) logFn('info', '已加载自动连接配置')
+      return { success: true, config }
     } catch (e) {
       if (logFn) logFn('error', '加载自动连接配置失败', { error: e.message })
       return { success: false, config: null, error: e.message }
@@ -41,12 +36,18 @@ function register(safeHandler, logFn) {
 
 function loadAutoConnectConfig() {
   try {
-    if (fs.existsSync(AUTO_CONNECT_CONFIG)) {
-      const data = fs.readFileSync(AUTO_CONNECT_CONFIG, 'utf-8')
-      return JSON.parse(data)
+    const shared = serviceDataStore.readText('auto-connect.json')
+    if (shared) return JSON.parse(shared)
+
+    // Migrate the previous user-profile config to the shared service path.
+    if (fs.existsSync(LEGACY_AUTO_CONNECT_CONFIG)) {
+      const legacy = fs.readFileSync(LEGACY_AUTO_CONNECT_CONFIG, 'utf8')
+      const config = JSON.parse(legacy)
+      serviceDataStore.writeTextAtomic('auto-connect.json', JSON.stringify(config, null, 2))
+      return config
     }
   } catch (e) {
-    // 忽略读取失败
+    // Fail closed: malformed or inaccessible configuration is not activated.
   }
   return null
 }
