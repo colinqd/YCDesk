@@ -443,7 +443,28 @@ describe('Phase 2 核心链路加固与架构收敛验证', () => {
       const originalLoad = Module._load
       delete require.cache[ipcHandlersPath]
 
-      const mocks = { electron: mockElectron }
+      const mockMainFrame = {}
+      const mockMainWindow = {
+        webContents: { mainFrame: mockMainFrame, isDestroyed: () => false },
+        isDestroyed: () => false
+      }
+      const mockRemoteFrame = {}
+      const mockRemoteWindow = {
+        webContents: { mainFrame: mockRemoteFrame, isDestroyed: () => false },
+        isDestroyed: () => false
+      }
+      const mocks = {
+        electron: mockElectron,
+        './window-manager': {
+          getMainWindow: () => mockMainWindow,
+          getRemoteWindow: () => mockRemoteWindow,
+          minimizeMainWindow: () => {},
+          maximizeMainWindow: () => {},
+          closeMainWindow: () => {},
+          showMainWindow: () => {},
+          createRemoteWindow: () => mockRemoteWindow
+        }
+      }
       for (const dep of subDeps) {
         mocks[dep] = noopModule
       }
@@ -473,7 +494,7 @@ describe('Phase 2 核心链路加固与架构收敛验证', () => {
       }
 
       expect(typeof onListeners['watchdog-status-response']).toBe('function')
-      onListeners['watchdog-status-response'](null, {
+      onListeners['watchdog-status-response']({ sender: mockMainWindow.webContents, senderFrame: mockMainFrame }, {
         connected: true,
         dataChannelOpen: true,
         disconnected: false,
