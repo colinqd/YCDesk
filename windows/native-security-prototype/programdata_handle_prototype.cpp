@@ -375,6 +375,42 @@ int RunSelfTest() {
     }
     if (result == 0 && !VerifyProtectedAcl(directory.get(), userSid, userSid)) result = 15;
 
+    // Negative fixture: even the expected principals and access masks must be
+    // rejected when ACE inheritance flags are present on the protected DACL.
+    if (result == 0) {
+      const std::wstring inheritedPath = directoryPath + L"\acl-inheritance-probe";
+      const std::wstring inheritedSddl = L"O:" + userSid +
+          L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + userSid + L")";
+      PSECURITY_DESCRIPTOR inheritedRaw = nullptr;
+      if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+              inheritedSddl.c_str(), SDDL_REVISION_1, &inheritedRaw, nullptr)) {
+        result = 32;
+      } else {
+        LocalMemory inheritedDescriptor(inheritedRaw);
+        SECURITY_ATTRIBUTES inheritedAttributes{};
+        inheritedAttributes.nLength = sizeof(inheritedAttributes);
+        inheritedAttributes.lpSecurityDescriptor = inheritedRaw;
+        if (!CreateDirectoryW(inheritedPath.c_str(), &inheritedAttributes)) {
+          std::wcerr << ErrorText(L"CreateDirectoryW(inherited ACL fixture)") << L"\n";
+          result = 32;
+        } else {
+          UniqueHandle inheritedDirectory(CreateFileW(inheritedPath.c_str(),
+              FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL,
+              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+              FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+          if (!inheritedDirectory || inheritedDirectory.get() == INVALID_HANDLE_VALUE ||
+              VerifyProtectedAcl(inheritedDirectory.get(), userSid, userSid)) {
+            std::wcerr << L"Protected ACL verifier accepted ACE inheritance flags\n";
+            result = 33;
+          } else {
+            std::wcout << L"PASS: protected ACL verifier rejects ACE inheritance flags\n";
+          }
+          inheritedDirectory.reset();
+          RemoveDirectoryW(inheritedPath.c_str());
+        }
+      }
+    }
+
     const ACCESS_MASK fileAccess = GENERIC_READ | GENERIC_WRITE | DELETE |
         READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE;
     if (result == 0) {
