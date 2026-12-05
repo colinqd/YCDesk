@@ -80,7 +80,7 @@ class UnlockIpcServer {
 
       // Remove orphaned temporary credential files from interrupted older handoffs.
       for (const entry of fs.readdirSync(flagDir)) {
-        if (!/^unlock_creds\\.\\d+\\.\\d+\\.tmp$/.test(entry)) continue
+        if (!/^unlock_creds\.\d+\.\d+\.tmp$/.test(entry)) continue
         const staleFile = path.join(flagDir, entry)
         const staleStats = fs.lstatSync(staleFile)
         if (staleStats.isFile() && !staleStats.isSymbolicLink() && staleStats.size > 0) {
