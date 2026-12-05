@@ -1,5 +1,4 @@
 const net = require('net')
-const crypto = require('crypto')
 const { EventEmitter } = require('events')
 const authTokenStore = require('../../service/auth-token-store')
 const pipeAuth = require('../../service/pipe-auth')
