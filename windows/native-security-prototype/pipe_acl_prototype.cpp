@@ -67,6 +67,14 @@ bool GetLogonSidString(HANDLE token, std::wstring& result) {
   }
   return foundLogonSid;
 }
+
+bool GetCurrentLogonSid(std::wstring& result) {
+  HANDLE rawToken = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &rawToken)) return false;
+  UniqueHandle token(rawToken);
+  return GetLogonSidString(token.get(), result);
+}
+
 bool GetTokenUserSidString(HANDLE token, std::wstring& result) {
   DWORD required = 0;
   GetTokenInformation(token, TokenUser, nullptr, 0, &required);
