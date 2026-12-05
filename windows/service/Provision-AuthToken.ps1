@@ -8,7 +8,9 @@ $systemRoot = $env:SystemRoot
 if (-not $systemRoot) { throw 'SystemRoot is unavailable' }
 $systemDriveRoot = [System.IO.Path]::GetPathRoot($systemRoot)
 $programData = Join-Path $systemDriveRoot 'ProgramData'
-if ($env:ProgramData -and ([System.IO.Path]::GetFullPath($env:ProgramData).TrimEnd('\') -ine [System.IO.Path]::GetFullPath($programData).TrimEnd('\'))) {
+$configuredProgramData = if ($env:ProgramData) { [System.IO.Path]::GetFullPath($env:ProgramData).TrimEnd([char[]]@(92, 47)) } else { $programData }
+$expectedProgramData = [System.IO.Path]::GetFullPath($programData).TrimEnd([char[]]@(92, 47))
+if ($configuredProgramData -ine $expectedProgramData) {
     throw 'ProgramData path does not match the system drive ProgramData directory'
 }
 
