@@ -12,6 +12,7 @@ const SYSTEM_ROOT = systemRoot
 const icaclsPath = path.join(SYSTEM_ROOT, 'System32', 'icacls.exe')
 const whoamiPath = path.join(SYSTEM_ROOT, 'System32', 'whoami.exe')
 const MANAGED_FILES = ['device-id', 'auto-connect.json', 'service-auth.dat', 'service-daemon.log']
+let sharedDataReady = false
 
 function assertCanonicalProgramData() {
   if (configuredProgramData &&
@@ -69,6 +70,7 @@ function ensureSharedDataDirectory(options = {}) {
     throw new Error('ycdesk_shared_data_store_windows_only')
   }
   assertCanonicalProgramData()
+  if (sharedDataReady && fs.existsSync(SHARED_DATA_DIRECTORY)) return SHARED_DATA_DIRECTORY
   fs.mkdirSync(SHARED_DATA_DIRECTORY, { recursive: true })
   const dirStats = fs.lstatSync(SHARED_DATA_DIRECTORY)
   if (!dirStats.isDirectory() || dirStats.isSymbolicLink()) {
@@ -85,8 +87,8 @@ function ensureSharedDataDirectory(options = {}) {
     if (!stats.isFile() || stats.isSymbolicLink()) {
       throw new Error('ycdesk_shared_data_file_not_regular')
     }
-    applyExactAcl(filePath, sid, false, options.runExecFileSync)
   }
+  sharedDataReady = true
   return SHARED_DATA_DIRECTORY
 }
 
