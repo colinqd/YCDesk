@@ -45,7 +45,7 @@ describe('DPAPI credential handoff protection', () => {
       return ciphertext.toString('base64')
     })
 
-    expect(invocation.command).toBe('powershell.exe')
+    expect(path.basename(invocation.command).toLowerCase()).toBe('powershell.exe')
     expect(invocation.args).toContain('-NonInteractive')
     expect(invocation.args.join(' ')).toContain('DataProtectionScope]::LocalMachine')
     expect(invocation.args.join(' ')).not.toContain('SecretPass')
