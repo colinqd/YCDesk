@@ -8,6 +8,7 @@ const logger = createLogger()
 const windowsSystemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
 const windowsPowerShellPath = path.join(windowsSystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 const windowsWhoamiPath = path.join(windowsSystemRoot, 'System32', 'whoami.exe')
+const windowsIcaclsPath = path.join(windowsSystemRoot, 'System32', 'icacls.exe')
 
 function applyCredentialDirectoryAcl(directoryPath, currentUserSid, runExecFileSync = execFileSync) {
   if (typeof directoryPath !== 'string' || !directoryPath ||
@@ -15,52 +16,32 @@ function applyCredentialDirectoryAcl(directoryPath, currentUserSid, runExecFileS
     throw new Error('credential_directory_acl_identity_invalid');
   }
 
-  const script = [
-    "$ErrorActionPreference = 'Stop'",
-    "$path = $env:YCDESK_ACL_PATH",
-    "$userSid = $env:YCDESK_ACL_USER_SID",
-    "if (-not (Test-Path -LiteralPath $path -PathType Container)) { throw 'credential_directory_missing' }",
-    "$acl = Get-Acl -LiteralPath $path",
-    "$acl.SetAccessRuleProtection($true, $false)",
-    "foreach ($existingRule in @($acl.Access)) { [void]$acl.RemoveAccessRuleSpecific($existingRule) }",
-    "$inherit = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit",
-    "$rights = [System.Security.AccessControl.FileSystemRights]::FullControl",
-    "$propagation = [System.Security.AccessControl.PropagationFlags]::None",
-    "$allow = [System.Security.AccessControl.AccessControlType]::Allow",
-    "foreach ($sidValue in @($userSid, 'S-1-5-18', 'S-1-5-32-544')) {",
-    "  $identity = New-Object System.Security.Principal.SecurityIdentifier -ArgumentList $sidValue",
-    "  $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($identity, $rights, $inherit, $propagation, $allow)",
-    "  [void]$acl.AddAccessRule($rule)",
-    "}",
-    "Set-Acl -LiteralPath $path -AclObject $acl",
-    "$verified = Get-Acl -LiteralPath $path",
-    "if (-not $verified.AreAccessRulesProtected -or $verified.Access.Count -ne 3) { throw 'credential_directory_acl_verification_failed' }",
-    "$actual = @($verified.Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)",
-    "$expected = @($userSid, 'S-1-5-18', 'S-1-5-32-544' | Sort-Object -Unique)",
-    "if ($actual.Count -ne 3 -or (Compare-Object $expected $actual)) { throw 'credential_directory_acl_identity_mismatch' }",
-    "foreach ($rule in $verified.Access) { if ($rule.AccessControlType -ne $allow -or $rule.FileSystemRights -ne $rights -or $rule.InheritanceFlags -ne $inherit -or $rule.PropagationFlags -ne $propagation) { throw 'credential_directory_acl_rule_mismatch' } }"
-  ].join("\n");
+  const runIcacls = (args) => {
+    try {
+      runExecFileSync(windowsIcaclsPath, [directoryPath, ...args], {
+        encoding: 'utf8',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer: 64 * 1024
+      });
+    } catch (error) {
+      const detail = Buffer.isBuffer(error.stderr)
+        ? error.stderr.toString('utf8')
+        : String(error.stderr || error.message || '');
+      throw new Error(`credential_directory_acl_apply_failed: ${detail.slice(0, 1200)}`);
+    }
+  };
 
-  try {
-    runExecFileSync(windowsPowerShellPath, [
-      '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
-    ], {
-      env: {
-        ...process.env,
-        YCDESK_ACL_PATH: directoryPath,
-        YCDESK_ACL_USER_SID: currentUserSid
-      },
-      encoding: 'utf8',
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 64 * 1024
-    })
-  } catch (error) {
-    const detail = Buffer.isBuffer(error.stderr)
-      ? error.stderr.toString('utf8')
-      : String(error.stderr || error.message || '')
-    throw new Error(`credential_directory_acl_apply_failed: ${detail.slice(0, 1200)}`)
-  }
+  // Reset first to remove all pre-existing explicit ACEs, then remove inherited
+  // ACEs. Only after both steps succeed do we grant the exact three-principal ACL.
+  runIcacls(['/reset']);
+  runIcacls(['/inheritance:r']);
+  runIcacls(['/grant:r',
+    `*${currentUserSid}:(OI)(CI)F`,
+    '*S-1-5-18:(OI)(CI)F',
+    '*S-1-5-32-544:(OI)(CI)F'
+  ]);
+  runIcacls(['/verify']);
 }
 
 function protectCredentialBuffer(plainBuffer, runExecFileSync = execFileSync) {
