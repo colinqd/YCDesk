@@ -520,7 +520,7 @@ int RunSelfTest() {
                  !ReadRelativeState(directory.get(), L"crash-state.dat", "NEW!"))) {
         std::wcerr << L"Post-rename process termination did not preserve the new state\n";
         result = 31;
-      } else {
+      } else if (result == 0) {
         std::wcout << L"PASS: abrupt child-process termination before/after atomic rename preserves old/new complete state\n";
       }
     }
