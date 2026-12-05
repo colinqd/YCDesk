@@ -14,7 +14,7 @@ class SignalingServer {
       cert: options.cert || null,
       key: options.key || null,
       noHttps: options.noHttps || false,
-      authToken: options.authToken || options.token || process.env.YC_DESK_AUTH_TOKEN || null,
+      authToken: options.authToken || process.env.YC_DESK_AUTH_TOKEN || null,
       turnUrls: options.turnUrls || process.env.YC_DESK_TURN_URLS || '',
       turnSharedSecret: options.turnSharedSecret || process.env.YC_DESK_TURN_SHARED_SECRET || null,
       stunUrls: options.stunUrls || process.env.YC_DESK_STUN_URLS || 'stun:stun.l.google.com:19302;stun:stun1.l.google.com:19302',

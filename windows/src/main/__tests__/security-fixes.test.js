@@ -91,55 +91,20 @@ describe('Phase 1 P0 安全与崩溃修复验证', () => {
     })
   })
 
-  describe('unlock-ipc-server 缓冲区边界与凭据擦除', () => {
-    it('超过 MAX_BUFFER_SIZE 的消息应立即销毁连接', () => {
+  describe('unlock-ipc-server credential boundary', () => {
+    it('must not publish unauthenticated named-pipe listeners', () => {
       const server = require('../unlock-ipc-server')
-      const socket = new EventEmitter()
-      socket.write = vi.fn()
-      socket.destroy = vi.fn()
-
-      server.handleClient(socket)
-      socket.emit('data', Buffer.alloc(20 * 1024, 0x41))
-
-      expect(socket.destroy).toHaveBeenCalledTimes(1)
-      expect(socket.write).not.toHaveBeenCalled()
+      expect(server.start()).toBe(true)
+      expect(server.serverYCDesk).toBeNull()
+      expect(server.serverRemoteDesk).toBeNull()
+      server.stop()
     })
 
-    it('处理完 REQUEST_UNLOCK 后应消费并清空缓冲，避免后续帧重复匹配旧请求', () => {
+    it('must reject credential-file handoff outside Windows', () => {
       const server = require('../unlock-ipc-server')
-      server.storedUsername = 'alice'
-      server.storedPassword = 'secret'
-
-      const socket = new EventEmitter()
-      socket.write = vi.fn()
-      socket.destroy = vi.fn()
-
-      server.handleClient(socket)
-      socket.emit('data', Buffer.from('REQUEST_UNLOCK\0', 'utf16le'))
-      expect(socket.write).toHaveBeenCalledTimes(1)
-
-      // 若未消费缓冲，下一段随机数据仍会触发 REQUEST_UNLOCK
-      socket.emit('data', Buffer.from('NOOP_FRAME\0', 'utf16le'))
-      expect(socket.write).toHaveBeenCalledTimes(1)
-    })
-
-    it('clearCredentials 应清空内存中的凭据状态', () => {
-      const server = require('../unlock-ipc-server')
-      server.storedUsername = 'bob'
-      server.storedPassword = 'pw'
-      server.pendingUsername = 'bob'
-      server.pendingPassword = 'pw'
-      server.hasStoredCredentials = true
-      server.hasPendingCredentials = true
-
-      server.clearCredentials()
-
-      expect(server.storedUsername).toBe('')
-      expect(server.storedPassword).toBe('')
-      expect(server.pendingUsername).toBe('')
-      expect(server.pendingPassword).toBe('')
-      expect(server.hasStoredCredentials).toBe(false)
-      expect(server.hasPendingCredentials).toBe(false)
+      if (process.platform !== 'win32') {
+        expect(server.setCredentials('alice', 'secret')).toBe(false)
+      }
     })
   })
 })

@@ -2,14 +2,15 @@ const { safeStorage, app } = require('electron')
 const fs = require('fs')
 const path = require('path')
 const { execFileSync } = require('child_process')
-const os = require('os')
 const unlockIpcServer = require('./unlock-ipc-server')
 const { createLogger } = require('./logger')
 
 const logger = createLogger()
 
 class CredentialsManager {
-  constructor() {
+  constructor(options = {}) {
+    this.safeStorage = options.safeStorage || safeStorage
+    this.app = options.app || app
     this._configDir = null
     this._credentialsFile = null
     this.credentialProviderAvailable = this.checkCredentialProvider()
@@ -21,8 +22,8 @@ class CredentialsManager {
     }
     
     try {
-      if (app && app.isReady()) {
-        this._configDir = path.join(app.getPath('userData'), 'data')
+      if (this.app && this.app.isReady()) {
+        this._configDir = path.join(this.app.getPath('userData'), 'data')
       } else {
         this._configDir = path.join(__dirname, '../..', 'data')
       }
@@ -42,8 +43,9 @@ class CredentialsManager {
   
   ensureConfigDir() {
     const configDir = this.getConfigDir()
-    if (!fs.existsSync(configDir)) {
-      fs.mkdirSync(configDir, { recursive: true })
+    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 })
+    if (process.platform !== 'win32') {
+      fs.chmodSync(configDir, 0o700)
     }
   }
 
@@ -61,30 +63,27 @@ class CredentialsManager {
   }
 
   async unlockWithCredentialProvider(username, password) {
-    logger.info('[CredentialsManager] unlockWithCredentialProvider 被调用，用户:', username)
+    logger.info('[CredentialsManager] unlockWithCredentialProvider 被调用')
     
     try {
-      unlockIpcServer.setCredentials(username, password)
-      
-      return { 
-        success: true, 
-        message: 'Credential Provider 解锁已触发' 
-      }
-    } catch (error) {
-      logger.error('[CredentialsManager] 设置凭据失败:', error)
-      return { 
-        success: false, 
-        message: `设置凭据失败: ${error.message}` 
-      }
+      const accepted = unlockIpcServer.setCredentials(username, password)
+      if (!accepted) return { success: false, message: '安全凭据通道不可用，已拒绝自动解锁' }
+      return { success: true, message: 'Credential Provider 解锁已触发' }
+    } catch {
+      logger.error('[CredentialsManager] 设置凭据失败')
+      return { success: false, message: '设置凭据失败' }
     }
   }
 
   isEncryptionAvailable() {
-    return safeStorage.isEncryptionAvailable()
+    return this.safeStorage.isEncryptionAvailable()
   }
 
   async saveUnlockPassword(password, remember = true) {
     try {
+      if (!remember) {
+        return this.clearUnlockPassword()
+      }
       logger.info('[CredentialsManager] saveUnlockPassword 开始执行')
       
       if (!password) {
@@ -93,8 +92,8 @@ class CredentialsManager {
       }
 
       logger.info('[CredentialsManager] 检查加密可用性...')
-      const encryptionAvailable = safeStorage.isEncryptionAvailable()
-      logger.info('[CredentialsManager] safeStorage.isEncryptionAvailable() =', encryptionAvailable)
+      const encryptionAvailable = this.safeStorage.isEncryptionAvailable()
+      logger.info('[CredentialsManager] this.safeStorage.isEncryptionAvailable() =', encryptionAvailable)
       
       if (!encryptionAvailable) {
         logger.error('[CredentialsManager] 系统加密不可用')
@@ -104,11 +103,11 @@ class CredentialsManager {
       logger.info('[CredentialsManager] 开始加密密码...')
       let encryptedPassword
       try {
-        encryptedPassword = safeStorage.encryptString(password).toString('base64')
-        logger.info('[CredentialsManager] 密码加密成功，长度:', encryptedPassword.length)
-      } catch (encryptError) {
-        logger.error('[CredentialsManager] 密码加密失败:', encryptError.message)
-        return { success: false, message: '密码加密失败: ' + encryptError.message }
+        encryptedPassword = this.safeStorage.encryptString(password).toString('base64')
+        logger.info('[CredentialsManager] 密码加密成功')
+      } catch {
+        logger.error('[CredentialsManager] 密码加密失败')
+        return { success: false, message: '密码加密失败' }
       }
 
       const credentials = {
@@ -118,29 +117,31 @@ class CredentialsManager {
         encrypted: true
       }
 
-      logger.info('[CredentialsManager] 准备写入文件:', this.getCredentialsFile())
+      logger.info('[CredentialsManager] 准备写入凭据文件')
       
       try {
         this.ensureConfigDir()
-        fs.writeFileSync(
-          this.getCredentialsFile(),
-          JSON.stringify(credentials, null, 2),
-          { encoding: 'utf-8', mode: 0o600 }
-        )
-        logger.info('[CredentialsManager] 文件写入成功')
-      } catch (writeError) {
-        logger.error('[CredentialsManager] 文件写入失败:', writeError.message)
-        return { success: false, message: '文件写入失败: ' + writeError.message }
+        const credentialsFile = this.getCredentialsFile()
+        const tempFile = `${credentialsFile}.${process.pid}.${Date.now()}.tmp`
+        try {
+          fs.writeFileSync(tempFile, JSON.stringify(credentials), { encoding: 'utf-8', mode: 0o600, flag: 'wx' })
+          if (process.platform !== 'win32') fs.chmodSync(tempFile, 0o600)
+          fs.renameSync(tempFile, credentialsFile)
+          if (process.platform !== 'win32') fs.chmodSync(credentialsFile, 0o600)
+        } finally {
+          try { if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile) } catch (_) {}
+        }
+        logger.info('[CredentialsManager] 凭据文件写入成功')
+      } catch {
+        logger.error('[CredentialsManager] 凭据文件写入失败')
+        return { success: false, message: '凭据文件写入失败' }
       }
 
       logger.info('[CredentialsManager] 密码保存成功')
       return { success: true, message: '密码保存成功' }
-    } catch (error) {
-      logger.error('[CredentialsManager] 保存解锁密码失败:', error)
-      return { 
-        success: false, 
-        message: error.message || '保存密码失败' 
-      }
+    } catch {
+      logger.error('[CredentialsManager] 保存解锁密码失败')
+      return { success: false, message: '保存密码失败' }
     }
   }
 
@@ -162,15 +163,15 @@ class CredentialsManager {
       const wasEncrypted = credentials.encrypted === true
 
       if (wasEncrypted) {
-        if (!safeStorage.isEncryptionAvailable()) {
+        if (!this.safeStorage.isEncryptionAvailable()) {
           logger.error('[CredentialsManager] 凭据已加密但系统加密当前不可用')
           return { success: false, password: null, error: '系统加密不可用' }
         }
         try {
           const encryptedBuffer = Buffer.from(credentials.encryptedPassword, 'base64')
-          password = safeStorage.decryptString(encryptedBuffer)
-        } catch (decryptError) {
-          logger.error('[CredentialsManager] 密码解密失败:', decryptError.message)
+          password = this.safeStorage.decryptString(encryptedBuffer)
+        } catch {
+          logger.error('[CredentialsManager] 密码解密失败')
           try {
             fs.unlinkSync(credentialsFile)
           } catch (e) {
@@ -178,7 +179,10 @@ class CredentialsManager {
           return { success: false, password: null, error: '解密失败' }
         }
       } else {
-        password = Buffer.from(credentials.encryptedPassword, 'base64').toString('utf8')
+        // Legacy Base64 is encoding, not encryption. Never restore plaintext credentials.
+        try { fs.unlinkSync(credentialsFile) } catch (_) {}
+        logger.warn('[CredentialsManager] 检测到旧版未加密凭据，已拒绝读取；需要重新输入密码')
+        return { success: false, password: null, error: 'legacy_plaintext_credential_rejected', requiresReauthentication: true }
       }
 
       if (!password || password.trim() === '') {
@@ -190,8 +194,8 @@ class CredentialsManager {
       }
 
       return { success: true, password }
-    } catch (error) {
-      logger.error('[CredentialsManager] 获取解锁密码失败:', error)
+    } catch {
+      logger.error('[CredentialsManager] 获取解锁密码失败')
       try {
         fs.unlinkSync(this.getCredentialsFile())
       } catch (e) {
@@ -213,14 +217,14 @@ class CredentialsManager {
         fs.unlinkSync(credentialsFile)
       }
       return { success: true, message: '密码已清除' }
-    } catch (error) {
-      logger.error('[CredentialsManager] 清除解锁密码失败:', error)
-      return { 
-        success: false, 
-        message: error.message || '清除密码失败' 
-      }
+    } catch {
+      logger.error('[CredentialsManager] 清除解锁密码失败')
+      return { success: false, message: '清除密码失败' }
     }
   }
 }
 
-module.exports = new CredentialsManager()
+const credentialsManager = new CredentialsManager()
+credentialsManager.CredentialsManager = CredentialsManager
+
+module.exports = credentialsManager
