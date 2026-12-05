@@ -4,7 +4,7 @@ const unlockIpcServer = require('../unlock-ipc-server')
 
 describe('DPAPI credential handoff protection', () => {
   it('uses machine-scope DPAPI and sends plaintext only through child stdin', () => {
-    const plaintext = Buffer.from('alice\\0SecretPass\\0', 'utf16le')
+    const plaintext = Buffer.from('alice\0SecretPass\0', 'utf16le')
     const ciphertext = Buffer.from('dpapi-protected-payload-that-is-long-enough')
     let invocation
 
