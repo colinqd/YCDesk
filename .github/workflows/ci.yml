@@ -68,6 +68,8 @@ jobs:
         run: cmake --build build/native-security-prototype --config Release
       - name: Run native Windows pipe prototype self-test
         run: .\\build\\native-security-prototype\\Release\\ycdesk-pipe-prototype.exe --self-test
+      - name: Run native ProgramData handle prototype self-test
+        run: .\\build\\native-security-prototype\\Release\\ycdesk-programdata-prototype.exe
       - name: Build and stage Windows Credential Provider
         run: node windows/build-credential-provider.js
       - name: Run Windows unit tests
