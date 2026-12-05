@@ -31,13 +31,16 @@ function register(safeHandler, getRemoteWindow, getMainWindow, logFn, windowMana
 
   ipcMain.on('send-signaling-offer', (event, data) => {
     if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'either')) return
-    forwardToMain(getMainWindow(), 'send-signaling-offer', data))
+    forwardToMain(getMainWindow(), 'send-signaling-offer', data)
+  })
   ipcMain.on('send-signaling-answer', (event, data) => {
     if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'either')) return
-    forwardToMain(getMainWindow(), 'send-signaling-answer', data))
+    forwardToMain(getMainWindow(), 'send-signaling-answer', data)
+  })
   ipcMain.on('send-signaling-ice-candidate', (event, data) => {
     if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'either')) return
-    forwardToMain(getMainWindow(), 'send-signaling-ice-candidate', data))
+    forwardToMain(getMainWindow(), 'send-signaling-ice-candidate', data)
+  })
 }
 
 function forwardToMain(mainWindow, channel, data) {
