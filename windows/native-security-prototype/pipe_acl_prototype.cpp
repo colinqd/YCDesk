@@ -234,6 +234,23 @@ bool SpawnChild(const std::wstring& executable, const std::wstring& mode,
 }
 
 
+bool GetCurrentUserSidString(std::wstring& result) {
+  HANDLE rawToken = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &rawToken)) return false;
+  UniqueHandle token(rawToken);
+  DWORD required = 0;
+  GetTokenInformation(token.get(), TokenUser, nullptr, 0, &required);
+  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || required == 0) return false;
+  std::vector<BYTE> buffer(required);
+  if (!GetTokenInformation(token.get(), TokenUser, buffer.data(), required, &required)) return false;
+  const auto* user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
+  LPWSTR rawSid = nullptr;
+  if (!ConvertSidToStringSidW(user->User.Sid, &rawSid)) return false;
+  LocalMemory sidMemory(rawSid);
+  result.assign(rawSid);
+  return true;
+}
+
 std::wstring GenerateProbePassword() {
   HCRYPTPROV provider = 0;
   if (!CryptAcquireContextW(&provider, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT))
@@ -265,8 +282,10 @@ bool CreateProbeLocalUser(const std::wstring& userName, const std::wstring& pass
 }
 
 bool RunDeniedClientAsUser(const std::wstring& executable, const std::wstring& userName,
-                           const std::wstring& password, const std::wstring& pipeName) {
-  std::wstring command = L"\"" + executable + L"\" --denied-client \"" + pipeName + L"\"";
+                           const std::wstring& password, const std::wstring& pipeName,
+                           const std::wstring& expectedUserSid, const std::wstring& expectedLogonSid) {
+  std::wstring command = L"\"" + executable + L"\" --denied-client \"" + pipeName +
+      L"\" \"" + expectedUserSid + L"\" \"" + expectedLogonSid + L"\"";
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
@@ -295,7 +314,10 @@ bool RunCrossUserDenialTest(const std::wstring& executable) {
   const std::wstring suffix = std::to_wstring(GetCurrentProcessId());
   const std::wstring userName = L"YCDeskPipeProbe" + suffix;
   const std::wstring password = GenerateProbePassword();
-  if (password.empty() || !CreateProbeLocalUser(userName, password)) return false;
+  std::wstring expectedUserSid;
+  std::wstring expectedLogonSid;
+  if (password.empty() || !GetCurrentUserSidString(expectedUserSid) ||
+      !GetCurrentLogonSid(expectedLogonSid) || !CreateProbeLocalUser(userName, password)) return false;
 
   const std::wstring pipeName = L"\\\\.\\pipe\\YCDesk.NativeBoundary.CrossUser." + suffix;
   PROCESS_INFORMATION server{};
@@ -314,7 +336,8 @@ bool RunCrossUserDenialTest(const std::wstring& executable) {
       Sleep(50);
     }
     if (pipeReady) {
-      passed = RunDeniedClientAsUser(executable, userName, password, pipeName);
+      passed = RunDeniedClientAsUser(executable, userName, password, pipeName,
+          expectedUserSid, expectedLogonSid);
     } else {
       std::wcerr << Win32Error(L"WaitNamedPipeW(cross-user probe)") << L"\n";
     }
@@ -331,7 +354,18 @@ bool RunCrossUserDenialTest(const std::wstring& executable) {
   return passed && deleteStatus == NERR_Success;
 }
 
-int RunDeniedClient(const std::wstring& pipeName) {
+int RunDeniedClient(const std::wstring& pipeName, const std::wstring& expectedUserSid,
+                    const std::wstring& expectedLogonSid) {
+  std::wstring actualUserSid;
+  std::wstring actualLogonSid;
+  if (!GetCurrentUserSidString(actualUserSid) || !GetCurrentLogonSid(actualLogonSid)) return 53;
+  std::wcout << L"Cross-user probe identity: user=" << actualUserSid
+             << L", logon=" << actualLogonSid << L"\n";
+  if (actualUserSid == expectedUserSid || actualLogonSid == expectedLogonSid) {
+    std::wcerr << L"Probe process did not receive a distinct user/logon identity. Expected user="
+               << expectedUserSid << L", logon=" << expectedLogonSid << L"\n";
+    return 54;
+  }
   if (!WaitNamedPipeW(pipeName.c_str(), 5000)) {
     std::wcerr << Win32Error(L"WaitNamedPipeW(denied client)") << L"\n";
     return 50;
@@ -340,7 +374,8 @@ int RunDeniedClient(const std::wstring& pipeName) {
       OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
   if (pipe != INVALID_HANDLE_VALUE) {
     CloseHandle(pipe);
-    std::wcerr << L"Unexpectedly connected to a pipe owned by another logon SID\n";
+    std::wcerr << L"Unexpectedly connected to a pipe owned by another logon SID; expected logon="
+               << expectedLogonSid << L", actual logon=" << actualLogonSid << L"\n";
     return 51;
   }
   const DWORD error = GetLastError();
@@ -397,7 +432,8 @@ int wmain(int argc, wchar_t** argv) {
   if (argc == 2 && std::wstring(argv[1]) == L"--self-test") return RunSelfTest();
   if (argc == 3 && std::wstring(argv[1]) == L"--server") return RunServer(argv[2]);
   if (argc == 3 && std::wstring(argv[1]) == L"--client") return RunClient(argv[2]);
-  if (argc == 3 && std::wstring(argv[1]) == L"--denied-client") return RunDeniedClient(argv[2]);
+  if (argc == 5 && std::wstring(argv[1]) == L"--denied-client")
+    return RunDeniedClient(argv[2], argv[3], argv[4]);
   std::wcerr << L"Usage: ycdesk-pipe-prototype.exe --self-test | --server <pipe> | --client <pipe>\n";
   return 2;
 }
