@@ -48,7 +48,13 @@ svc.on('install', () => {
 })
 
 svc.on('alreadyinstalled', () => {
-  console.log('YCDeskService 已经安装')
+  try {
+    verifyLocalSystemServiceAccount()
+    console.log('YCDeskService 已经安装（LocalSystem）')
+  } catch (err) {
+    console.error('YCDeskService 现有账户配置不符合安全要求: ' + err.message)
+    process.exitCode = 1
+  }
 })
 
 svc.on('error', (err) => {
