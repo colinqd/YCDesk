@@ -52,6 +52,7 @@ try {
     $sidMatch = [regex]::Match(($identity -join ''), '"(S-1-5-[0-9-]+)"')
     if (-not $sidMatch.Success) { throw 'Unable to resolve the current user SID' }
     $userSid = $sidMatch.Groups[1].Value
+    if ($userSid -eq 'S-1-5-18') { throw 'Run this provisioner as the interactive YCDesk user, not LocalSystem' }
 
     # Remove inherited and pre-existing explicit ACEs, then grant only the
     # interactive user, LocalSystem, and local Administrators.
