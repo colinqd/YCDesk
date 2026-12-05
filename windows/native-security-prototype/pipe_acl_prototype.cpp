@@ -73,6 +73,40 @@ bool GetCurrentLogonSid(std::wstring& result) {
   UniqueHandle token(rawToken);
   return GetLogonSidString(token.get(), result);
 }
+bool GetTokenUserSidString(HANDLE token, std::wstring& result) {
+  DWORD required = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &required);
+  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || required == 0) return false;
+  std::vector<BYTE> buffer(required);
+  if (!GetTokenInformation(token, TokenUser, buffer.data(), required, &required)) return false;
+  const auto* user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
+  if (!IsValidSid(user->User.Sid)) return false;
+  LPWSTR sidText = nullptr;
+  if (!ConvertSidToStringSidW(user->User.Sid, &sidText)) return false;
+  LocalMemory sidMemory(sidText);
+  result.assign(sidText);
+  return true;
+}
+
+bool GetTokenSessionId(HANDLE token, DWORD& sessionId) {
+  DWORD returned = 0;
+  return GetTokenInformation(token, TokenSessionId, &sessionId, sizeof(sessionId), &returned) != FALSE &&
+      returned == sizeof(sessionId);
+}
+
+bool GetTokenAuthenticationId(HANDLE token, LUID& authenticationId) {
+  TOKEN_STATISTICS statistics{};
+  DWORD returned = 0;
+  if (!GetTokenInformation(token, TokenStatistics, &statistics, sizeof(statistics), &returned) ||
+      returned < sizeof(statistics)) return false;
+  authenticationId = statistics.AuthenticationId;
+  return true;
+}
+
+bool EqualLuid(const LUID& left, const LUID& right) {
+  return left.LowPart == right.LowPart && left.HighPart == right.HighPart;
+}
+
 
 bool SidTextEquals(PSID sid, const std::wstring& expected) {
   LPWSTR sidText = nullptr;
@@ -135,9 +169,21 @@ bool WriteExact(HANDLE pipe, const char* data, DWORD size) {
 }
 
 int RunServer(const std::wstring& pipeName) {
+  HANDLE rawServerToken = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &rawServerToken)) {
+    std::wcerr << Win32Error(L"OpenProcessToken(server)") << L"\n";
+    return 10;
+  }
+  UniqueHandle serverToken(rawServerToken);
+  std::wstring expectedUserSid;
   std::wstring expectedLogonSid;
-  if (!GetCurrentLogonSid(expectedLogonSid)) {
-    std::wcerr << L"Unable to resolve the current process logon SID\n";
+  DWORD expectedSessionId = 0;
+  LUID expectedAuthenticationId{};
+  if (!GetTokenUserSidString(serverToken.get(), expectedUserSid) ||
+      !GetLogonSidString(serverToken.get(), expectedLogonSid) ||
+      !GetTokenSessionId(serverToken.get(), expectedSessionId) ||
+      !GetTokenAuthenticationId(serverToken.get(), expectedAuthenticationId)) {
+    std::wcerr << L"Unable to resolve the complete server token identity\n";
     return 10;
   }
   const std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GRGW;;;" + expectedLogonSid + L")";
@@ -194,11 +240,45 @@ int RunServer(const std::wstring& pipeName) {
     return 18;
   }
   UniqueHandle threadToken(rawThreadToken);
+  std::wstring clientUserSid;
   std::wstring clientLogonSid;
-  if (!GetLogonSidString(threadToken.get(), clientLogonSid) || clientLogonSid != expectedLogonSid) {
-    std::wcerr << L"Connected client logon SID did not match the pipe DACL identity\n";
+  DWORD clientSessionId = 0;
+  LUID clientAuthenticationId{};
+  if (!GetTokenUserSidString(threadToken.get(), clientUserSid) ||
+      !GetLogonSidString(threadToken.get(), clientLogonSid) ||
+      !GetTokenSessionId(threadToken.get(), clientSessionId) ||
+      !GetTokenAuthenticationId(threadToken.get(), clientAuthenticationId) ||
+      clientUserSid != expectedUserSid ||
+      clientLogonSid != expectedLogonSid ||
+      clientSessionId != expectedSessionId ||
+      !EqualLuid(clientAuthenticationId, expectedAuthenticationId)) {
+    std::wcerr << L"Connected client User SID, Logon SID, Session ID, or Authentication LUID did not match the expected identity\n";
     return 19;
   }
+
+  // Bind the pipe's impersonated identity to the process handle obtained from
+  // GetNamedPipeClientProcessId; reject a token/process mismatch or PID reuse.
+  HANDLE rawProcessToken = nullptr;
+  if (!OpenProcessToken(clientProcess.get(), TOKEN_QUERY, &rawProcessToken)) {
+    std::wcerr << Win32Error(L"OpenProcessToken(pipe client)") << L"\n";
+    return 23;
+  }
+  UniqueHandle processToken(rawProcessToken);
+  std::wstring processUserSid;
+  std::wstring processLogonSid;
+  DWORD processSessionId = 0;
+  LUID processAuthenticationId{};
+  if (!GetTokenUserSidString(processToken.get(), processUserSid) ||
+      !GetLogonSidString(processToken.get(), processLogonSid) ||
+      !GetTokenSessionId(processToken.get(), processSessionId) ||
+      !GetTokenAuthenticationId(processToken.get(), processAuthenticationId) ||
+      processUserSid != clientUserSid || processLogonSid != clientLogonSid ||
+      processSessionId != clientSessionId ||
+      !EqualLuid(processAuthenticationId, clientAuthenticationId)) {
+    std::wcerr << L"Pipe impersonation token did not match the connected process token\n";
+    return 24;
+  }
+
   // Do not continue protocol processing while impersonating the client.
   // Check the explicit revert result; the RAII destructor remains a fallback
   // for all early-return paths.
