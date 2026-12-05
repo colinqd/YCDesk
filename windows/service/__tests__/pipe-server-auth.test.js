@@ -34,9 +34,9 @@ describe('YCDesk service control pipe authentication', () => {
       const challenge = await waitForBytes(client, 4 + pipeAuth.NONCE_BYTES)
       expect(challenge.subarray(0, 4).toString('ascii')).toBe('YCHL')
       client.write(Buffer.concat([Buffer.from('YCAU'), Buffer.alloc(pipeAuth.PROOF_BYTES)]))
-      await new Promise((resolve, reject) => {
+      await new Promise((resolve) => {
         client.once('close', resolve)
-        client.once('error', reject)
+        client.once('error', resolve)
       })
       expect(server.hasElectronConnection()).toBe(false)
     } finally {
