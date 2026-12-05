@@ -156,16 +156,15 @@ function init(deviceIdParam, loggerParam) {
     if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'remote')) return
     if (!isValidWatchdogStatus(status)) return
     try {
-        const cache = global.connectionHealthCache
-        if (cache) {
-          // OR 合并：任一窗口连接健康即视为健康
-          cache.connected = cache.connected || !!status.connected
-          cache.dataChannelOpen = cache.dataChannelOpen || !!status.dataChannelOpen
-          cache.disconnected = cache.disconnected && !!status.disconnected
-          cache.connectionState = status.connectionState || cache.connectionState
-          cache.lastUpdated = Date.now()
-          log('debug', 'Watchdog 状态缓存已更新', status)
-        }
+      const cache = global.connectionHealthCache
+      if (cache) {
+        // OR 合并：任一窗口连接健康即视为健康
+        cache.connected = cache.connected || status.connected
+        cache.dataChannelOpen = cache.dataChannelOpen || status.dataChannelOpen
+        cache.disconnected = cache.disconnected && status.disconnected
+        cache.connectionState = status.connectionState
+        cache.lastUpdated = Date.now()
+        log('debug', 'Watchdog 状态缓存已更新', status)
       }
     } catch (error) {
       log('error', 'watchdog-status-response', { error: error.message })
