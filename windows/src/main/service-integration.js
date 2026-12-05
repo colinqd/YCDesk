@@ -1,5 +1,7 @@
 const net = require('net')
 const { EventEmitter } = require('events')
+const authTokenStore = require('../../service/auth-token-store')
+const pipeAuth = require('../../service/pipe-auth')
 
 const SERVICE_STATE = {
   STOPPED: 'stopped',
@@ -14,6 +16,9 @@ const FRAME_PIPE_NAME = '\\\\.\\pipe\\YCDeskScreenFrameData'
 const COMMAND_TIMEOUT = 15000
 const RECONNECT_DELAY = 2000
 const MAX_RECONNECT_ATTEMPTS = 10
+const AUTH_CHALLENGE = Buffer.from('YCHL')
+const AUTH_RESPONSE = Buffer.from('YCAU')
+const AUTH_ACK = Buffer.from('YCAK')
 
 function encodeRequest(cmdId, seq, body) {
   const bodyJson = typeof body === 'string' ? body : JSON.stringify(body)
@@ -66,6 +71,7 @@ class ServiceIntegration extends EventEmitter {
   constructor(options = {}) {
     super()
     this._logger = options.logger || { log: () => {}, error: () => {} }
+    this._servicePipeAuthKey = options.servicePipeAuthKey || authTokenStore.loadPipeSecret()
     this._pipePath = PIPE_NAME
     this._framePipePath = FRAME_PIPE_NAME
     this._socket = null
@@ -95,6 +101,11 @@ class ServiceIntegration extends EventEmitter {
   }
 
   async connect() {
+    if (!Buffer.isBuffer(this._servicePipeAuthKey) || this._servicePipeAuthKey.length !== pipeAuth.PROOF_BYTES) {
+      this._state = SERVICE_STATE.ERROR
+      this.log('Service control authentication is not provisioned')
+      return false
+    }
     if (this._state === SERVICE_STATE.RUNNING) {
       return true
     }
@@ -121,21 +132,12 @@ class ServiceIntegration extends EventEmitter {
     this._disconnectInternal()
 
     const socket = net.createConnection(this._pipePath)
+    let authState = 'challenge'
+    let authBuffer = Buffer.alloc(0)
 
     socket.on('connect', () => {
-      this.log('Connected to YCDeskServiceControl')
+      this.log('Connected to YCDeskServiceControl; waiting for HMAC challenge')
       this._socket = socket
-      this._state = SERVICE_STATE.RUNNING
-      this._reconnectAttempts = 0
-      this._processBuffer()
-      this._connectFramePipe()
-
-      if (this._resolveConnect) {
-        this._resolveConnect()
-        this._resolveConnect = null
-      }
-
-      this.emit('connected')
     })
 
     socket.on('error', (err) => {
@@ -149,6 +151,73 @@ class ServiceIntegration extends EventEmitter {
     })
 
     socket.on('data', (chunk) => {
+      if (authState !== 'authenticated') {
+        authBuffer = Buffer.concat([authBuffer, chunk])
+        if (authBuffer.length > 4096) {
+          this.log('Service pipe authentication buffer exceeded limit')
+          socket.destroy()
+          return
+        }
+
+        if (authState === 'challenge') {
+          const challengeLength = 4 + pipeAuth.NONCE_BYTES
+          if (authBuffer.length < challengeLength) return
+          const magic = authBuffer.subarray(0, 4)
+          const nonce = authBuffer.subarray(4, challengeLength)
+          if (!magic.equals(AUTH_CHALLENGE)) {
+            this.log('Invalid service pipe authentication challenge')
+            socket.destroy()
+            return
+          }
+
+          let proof
+          try {
+            proof = pipeAuth.createProof(this._servicePipeAuthKey, nonce)
+            socket.write(Buffer.concat([AUTH_RESPONSE, proof]))
+          } catch (error) {
+            this.log('Unable to create service pipe authentication proof')
+            socket.destroy()
+            return
+          } finally {
+            if (proof) proof.fill(0)
+            nonce.fill(0)
+          }
+          authBuffer = authBuffer.subarray(challengeLength)
+          authState = 'ack'
+        }
+
+        if (authState === 'ack') {
+          if (authBuffer.length < AUTH_ACK.length) return
+          const ack = authBuffer.subarray(0, AUTH_ACK.length)
+          if (!ack.equals(AUTH_ACK)) {
+            this.log('Service pipe authentication was rejected')
+            socket.destroy()
+            return
+          }
+
+          authBuffer = authBuffer.subarray(AUTH_ACK.length)
+          authState = 'authenticated'
+          this._state = SERVICE_STATE.RUNNING
+          this._reconnectAttempts = 0
+          this.log('Authenticated to YCDeskServiceControl')
+          this._connectFramePipe()
+
+          if (this._resolveConnect) {
+            this._resolveConnect()
+            this._resolveConnect = null
+          }
+          this.emit('connected')
+
+          if (authBuffer.length > 0) {
+            this._dataBuffer = Buffer.concat([this._dataBuffer || Buffer.alloc(0), authBuffer])
+            this._processBuffer()
+          }
+          authBuffer.fill(0)
+          authBuffer = Buffer.alloc(0)
+        }
+        return
+      }
+
       this._dataBuffer = Buffer.concat([this._dataBuffer || Buffer.alloc(0), chunk])
       this._processBuffer()
     })

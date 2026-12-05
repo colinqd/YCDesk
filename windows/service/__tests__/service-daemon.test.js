@@ -28,6 +28,9 @@ const mockExistsSync = vi.fn()
 const mockReadFileSync = vi.fn()
 const mockAppendFileSync = vi.fn()
 const mockMkdirSync = vi.fn()
+const mockReadSharedText = vi.fn()
+const mockAppendSharedLog = vi.fn()
+const mockGetCurrentUserSid = vi.fn()
 
 vi.mock('fs', () => ({
   existsSync: mockExistsSync,
@@ -125,6 +128,15 @@ describe('service-daemon 单元测试', () => {
       './pipe-server': MockPipeServer,
       './signaling-client': MockSignalingClient,
       './session-monitor': MockSessionMonitor,
+      './service-data-store': {
+        SHARED_DATA_DIRECTORY: 'C:\\\\ProgramData\\\\YCDesk',
+        readText: mockReadSharedText,
+        appendLogLine: mockAppendSharedLog,
+        getCurrentUserSid: mockGetCurrentUserSid,
+      },
+      './auth-token-store': {
+        loadAuthToken: vi.fn(() => null),
+      },
       child_process: {
         exec: vi.fn((cmd, opts, cb) => {
           const proc = { unref: vi.fn() }
@@ -144,6 +156,9 @@ describe('service-daemon 单元测试', () => {
     // 设置 mock 默认行为
     mockExistsSync.mockReturnValue(false)          // 默认：配置文件不存在
     mockReadFileSync.mockReturnValue('')
+    mockReadSharedText.mockReturnValue(null)
+    mockAppendSharedLog.mockReturnValue(undefined)
+    mockGetCurrentUserSid.mockReturnValue('S-1-5-18')
     mockPipeServerStart.mockResolvedValue(undefined)
     mockPipeServerStop.mockReturnValue(undefined)
     mockSigConnect.mockResolvedValue(undefined)
@@ -177,6 +192,9 @@ describe('service-daemon 单元测试', () => {
     // 重置 mock 实现到默认值
     mockExistsSync.mockReturnValue(false)
     mockReadFileSync.mockReturnValue('')
+    mockReadSharedText.mockReturnValue(null)
+    mockAppendSharedLog.mockReturnValue(undefined)
+    mockGetCurrentUserSid.mockReturnValue('S-1-5-18')
     mockPipeServerStart.mockResolvedValue(undefined)
     mockPipeServerStop.mockReturnValue(undefined)
     mockSigConnect.mockResolvedValue(undefined)
@@ -200,8 +218,7 @@ describe('service-daemon 单元测试', () => {
   describe('loadAutoConnectConfig()', () => {
     it('文件存在且 JSON 合法 → 返回解析后的配置对象', () => {
       const config = { enabled: true, mode: 'signaling', serverUrl: 'http://example.com' }
-      mockExistsSync.mockReturnValue(true)
-      mockReadFileSync.mockReturnValue(JSON.stringify(config))
+      mockReadSharedText.mockReturnValue(JSON.stringify(config))
 
       const result = loadAutoConnectConfig()
 
@@ -209,7 +226,7 @@ describe('service-daemon 单元测试', () => {
     })
 
     it('文件不存在 → 返回 null', () => {
-      mockExistsSync.mockReturnValue(false)
+      mockReadSharedText.mockReturnValue(null)
 
       const result = loadAutoConnectConfig()
 
@@ -217,8 +234,7 @@ describe('service-daemon 单元测试', () => {
     })
 
     it('文件存在但 JSON 非法 → 返回 null', () => {
-      mockExistsSync.mockReturnValue(true)
-      mockReadFileSync.mockReturnValue('{ invalid json }')
+      mockReadSharedText.mockReturnValue('{ invalid json }')
 
       const result = loadAutoConnectConfig()
 
@@ -231,8 +247,7 @@ describe('service-daemon 单元测试', () => {
   // ==========================================================================
   describe('loadDeviceId()', () => {
     it('文件存在且有内容 → 返回去空格后的设备 ID', () => {
-      mockExistsSync.mockReturnValue(true)
-      mockReadFileSync.mockReturnValue('  device-abc-123  \n')
+      mockReadSharedText.mockReturnValue('  device-abc-123  \n')
 
       const result = loadDeviceId()
 
@@ -240,7 +255,7 @@ describe('service-daemon 单元测试', () => {
     })
 
     it('文件不存在 → 返回 null', () => {
-      mockExistsSync.mockReturnValue(false)
+      mockReadSharedText.mockReturnValue(null)
 
       const result = loadDeviceId()
 
@@ -248,8 +263,7 @@ describe('service-daemon 单元测试', () => {
     })
 
     it('读取时抛出异常 → 返回 null', () => {
-      mockExistsSync.mockReturnValue(true)
-      mockReadFileSync.mockImplementation(() => { throw new Error('Permission denied') })
+      mockReadSharedText.mockImplementation(() => { throw new Error('Permission denied') })
 
       const result = loadDeviceId()
 

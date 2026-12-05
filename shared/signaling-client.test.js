@@ -19,6 +19,18 @@ describe('SignalingClient 初始化', () => {
     expect(client.myDeviceId).toBe('')
   })
 
+  it('不从进程环境变量隐式读取信令 Token', () => {
+    const previous = process.env.YC_DESK_AUTH_TOKEN
+    process.env.YC_DESK_AUTH_TOKEN = 'environment-token-that-must-not-be-used'
+    try {
+      const client = new SignalingClient()
+      expect(client.authToken).toBeNull()
+    } finally {
+      if (previous === undefined) delete process.env.YC_DESK_AUTH_TOKEN
+      else process.env.YC_DESK_AUTH_TOKEN = previous
+    }
+  })
+
   it('可传入自定义配置', () => {
     const client = new SignalingClient({
       maxReconnectAttempts: 5,

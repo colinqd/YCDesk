@@ -4,6 +4,9 @@
  */
 
 const net = require('net')
+const crypto = require('crypto')
+const authTokenStore = require('./auth-token-store')
+const pipeAuth = require('./pipe-auth')
 
 const PIPE_PATH = '\\\\.\\pipe\\YCDeskServiceControl'
 
@@ -12,6 +15,12 @@ const CMD_GET_SIGNALING_STATUS = 0x0060
 const CMD_NOTIFY_WEBRTC_READY = 0x0061
 const MAX_BODY_LEN = 10 * 1024 * 1024 // 10MB 帧上限，防止异常帧导致 OOM
 const MAX_BUFFER_LEN = 16 * 1024 * 1024
+const MAX_CLIENTS = 8
+const MAX_PENDING_AUTH_CLIENTS = 2
+const AUTH_TIMEOUT_MS = 2000
+const AUTH_CHALLENGE = Buffer.from('YCHL')
+const AUTH_RESPONSE = Buffer.from('YCAU')
+const AUTH_ACK = Buffer.from('YCAK')
 
 class PipeServer {
   constructor(options = {}) {
@@ -19,6 +28,9 @@ class PipeServer {
     this.pipePath = options.pipePath || PIPE_PATH
     this.server = null
     this._clients = new Set()
+    this._authorizedClients = new Set()
+    this._pendingAuthClients = new Set()
+    this.authKey = options.authKey || authTokenStore.loadPipeSecret()
     this._seq = 0
     this._signalingStatus = null
     this._stopped = false
@@ -32,6 +44,9 @@ class PipeServer {
       return
     }
     this._stopped = false
+    if (!Buffer.isBuffer(this.authKey) || this.authKey.length !== pipeAuth.PROOF_BYTES) {
+      return Promise.reject(new Error('service_pipe_auth_key_unavailable'))
+    }
 
     return new Promise((resolve, reject) => {
       const server = net.createServer((client) => {
@@ -66,12 +81,11 @@ class PipeServer {
   stop() {
     this._stopped = true
     for (const client of this._clients) {
-      try {
-        client.removeAllListeners()
-        client.destroy()
-      } catch (e) {}
+      try { client.destroy() } catch (e) {}
     }
     this._clients.clear()
+    this._authorizedClients.clear()
+    this._pendingAuthClients.clear()
 
     if (this.server) {
       const server = this.server
@@ -88,50 +102,106 @@ class PipeServer {
    * 处理客户端连接
    */
   _handleClient(client) {
-    if (this._stopped) {
+    if (this._stopped ||
+        this._authorizedClients.size >= MAX_CLIENTS ||
+        this._pendingAuthClients.size >= MAX_PENDING_AUTH_CLIENTS) {
       try { client.destroy() } catch (e) {}
       return
     }
 
     this._clients.add(client)
-    this.logger.info('Electron 应用已连接')
-
+    this._pendingAuthClients.add(client)
     let buffer = Buffer.alloc(0)
-
-    const onData = (chunk) => {
-      if (buffer.length + chunk.length > MAX_BUFFER_LEN) {
-        this.logger.error('管道接收缓冲区超限，断开异常客户端')
-        buffer = Buffer.alloc(0)
+    let authenticated = false
+    const nonce = crypto.randomBytes(pipeAuth.NONCE_BYTES)
+    const authTimer = setTimeout(() => {
+      if (!authenticated) {
+        this.logger.warn('服务管道客户端认证超时')
         try { client.destroy() } catch (e) {}
-        return
       }
-      buffer = Buffer.concat([buffer, chunk])
+    }, AUTH_TIMEOUT_MS)
+
+    const cleanupClient = () => {
+      clearTimeout(authTimer)
+      client.removeListener('data', onData)
+      client.removeListener('close', onClose)
+      client.removeListener('error', onError)
+      this._clients.delete(client)
+      this._authorizedClients.delete(client)
+      this._pendingAuthClients.delete(client)
+      buffer.fill(0)
+      buffer = Buffer.alloc(0)
+      nonce.fill(0)
+    }
+
+    const processAuthorizedBuffer = () => {
       this._processBuffer(client, buffer, (remaining) => {
         buffer = remaining
       })
     }
 
-    const cleanupClient = () => {
-      client.removeListener('data', onData)
-      client.removeListener('close', onClose)
-      client.removeListener('error', onError)
-      this._clients.delete(client)
-      buffer = Buffer.alloc(0)
+    const onData = (chunk) => {
+      const nextLength = buffer.length + chunk.length
+      if (nextLength > (authenticated ? MAX_BUFFER_LEN : 4096)) {
+        this.logger.warn('服务管道客户端缓冲区超限')
+        try { client.destroy() } catch (e) {}
+        return
+      }
+      buffer = Buffer.concat([buffer, chunk])
+
+      if (!authenticated) {
+        const packetLength = 4 + pipeAuth.PROOF_BYTES
+        if (buffer.length < packetLength) return
+
+        const magic = buffer.subarray(0, 4)
+        const proof = buffer.subarray(4, packetLength)
+        if (!magic.equals(AUTH_RESPONSE) || !pipeAuth.verifyProof(this.authKey, nonce, proof)) {
+          this.logger.warn('服务管道客户端认证失败')
+          try { client.destroy() } catch (e) {}
+          return
+        }
+
+        // Pending clients may have connected while capacity was available.
+        // Re-check the authenticated limit at promotion time so simultaneous
+        // successful handshakes cannot exceed MAX_CLIENTS.
+        if (this._authorizedClients.size >= MAX_CLIENTS) {
+          this.logger.warn('服务管道已认证客户端数量已达上限')
+          try { client.destroy() } catch (e) {}
+          return
+        }
+
+        authenticated = true
+        this._pendingAuthClients.delete(client)
+        proof.fill(0)
+        nonce.fill(0)
+        clearTimeout(authTimer)
+        this._authorizedClients.add(client)
+        client.write(AUTH_ACK)
+        this.logger.info('已认证的 Electron 服务客户端已连接')
+        buffer = buffer.subarray(packetLength)
+        if (buffer.length > 0) processAuthorizedBuffer()
+        return
+      }
+
+      processAuthorizedBuffer()
     }
 
     const onClose = () => {
       cleanupClient()
-      this.logger.info('Electron 应用已断开')
+      this.logger.info('服务管道客户端已断开')
     }
 
     const onError = (err) => {
       cleanupClient()
-      this.logger.error('客户端错误: ' + err.message)
+      this.logger.error('服务管道客户端错误: ' + err.message)
     }
 
     client.on('data', onData)
     client.on('close', onClose)
     client.on('error', onError)
+
+    const challenge = Buffer.concat([AUTH_CHALLENGE, nonce])
+    client.write(challenge)
   }
 
   /**
@@ -218,7 +288,7 @@ class PipeServer {
    * 发送响应
    */
   _sendResponse(client, reqSeq, errCode, body) {
-    if (!client || client.destroyed || client.writable === false) return
+    if (!client || !this._authorizedClients.has(client) || client.destroyed || client.writable === false) return
     const bodyBuf = Buffer.from(JSON.stringify(body || {}), 'utf8')
     const packet = Buffer.alloc(16 + bodyBuf.length)
 
@@ -239,7 +309,7 @@ class PipeServer {
    * 检查是否有 Electron 应用连接
    */
   hasElectronConnection() {
-    return this._clients.size > 0
+    return this._authorizedClients.size > 0
   }
 
   /**
@@ -255,7 +325,7 @@ class PipeServer {
     packet.writeUInt32BE(body.length, 10)
     body.copy(packet, 14)
 
-    for (const client of this._clients) {
+    for (const client of this._authorizedClients) {
       if (!client || client.destroyed || client.writable === false) continue
       try {
         client.write(packet)

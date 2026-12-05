@@ -5,6 +5,33 @@
 
 const Service = require('node-windows').Service
 const path = require('path')
+const { execFileSync } = require('child_process')
+const serviceDataStore = require('./service-data-store')
+const serviceInstallSecurity = require('./service-install-security')
+
+serviceInstallSecurity.assertTrustedServiceAppDirectory(__dirname)
+const trustedNodeExe = serviceInstallSecurity.findTrustedNodeExe()
+if (!trustedNodeExe || path.resolve(process.execPath).toLowerCase() !== path.resolve(trustedNodeExe).toLowerCase()) {
+  throw new Error('Trusted machine-wide Node.js runtime is required')
+}
+
+const systemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
+const scPath = path.join(systemRoot, 'System32', 'sc.exe')
+
+// Provision the shared directory before the LocalSystem service is installed.
+serviceDataStore.ensureSharedDataDirectory()
+
+function verifyLocalSystemServiceAccount() {
+  const output = execFileSync(scPath, ['qc', 'YCDeskService'], {
+    encoding: 'utf8',
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+  const match = output.match(/SERVICE_START_NAME\s*:\s*(.+)/i)
+  if (!match || !/^LocalSystem$/i.test(match[1].trim())) {
+    throw new Error('YCDeskService must be installed to run as LocalSystem')
+  }
+}
 
 const svc = new Service({
   name: 'YCDeskService',
@@ -17,12 +44,24 @@ const svc = new Service({
 })
 
 svc.on('install', () => {
-  console.log('YCDeskService 安装成功')
-  svc.start()
+  try {
+    verifyLocalSystemServiceAccount()
+    console.log('YCDeskService 安装成功（LocalSystem）')
+    svc.start()
+  } catch (err) {
+    console.error('YCDeskService 安装后账户验证失败: ' + err.message)
+    process.exitCode = 1
+  }
 })
 
 svc.on('alreadyinstalled', () => {
-  console.log('YCDeskService 已经安装')
+  try {
+    verifyLocalSystemServiceAccount()
+    console.log('YCDeskService 已经安装（LocalSystem）')
+  } catch (err) {
+    console.error('YCDeskService 现有账户配置不符合安全要求: ' + err.message)
+    process.exitCode = 1
+  }
 })
 
 svc.on('error', (err) => {
