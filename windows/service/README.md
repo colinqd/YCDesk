@@ -12,6 +12,9 @@ The directory and managed files are restricted to:
 - Local Administrators (SID `S-1-5-32-544`)
 
 The ACL setup resets existing explicit and inherited ACEs before granting this allowlist. The service process must run as LocalSystem; the service daemon checks its SID at startup and refuses to run under another account.
+Service installation is intentionally disabled for portable builds and development directories. The service app tree must resolve beneath the machine's registry-defined Program Files directory, and its required files must be regular non-reparse files. The installer also requires a system-wide Node.js runtime under Program Files; it does not trust `PATH`, per-user Node installations, or `YCDESK_NODE_EXE`.
+
+The UAC handoff starts the trusted Node executable and protected service CLI directly with PowerShell `Start-Process`. It no longer creates a batch file in `%LOCALAPPDATA%` and later executes that user-writable file as Administrator.
 
 The following state is shared across the user/service profile boundary:
 - `device-id`
