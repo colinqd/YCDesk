@@ -95,7 +95,7 @@
 
 ### 方式一：在 YCDesk 设置页面安装
 
-1. 编译完成后，确保 DLL 在：
+1. 编译完成后，确认 DLL 已由构建脚本放入 `windows/bin/YCDeskCredentialProvider.dll`，安装包会携带该 DLL。
    ```
    d:\MyProg\YCDesk\windows\credential_provider\build\Release\YCDeskCredentialProvider.dll
    ```
