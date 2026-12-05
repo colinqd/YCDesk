@@ -620,6 +620,7 @@ int RunSelfTest() {
       const std::wstring raceTarget = std::wstring(tempPath) + L"YCDesk-Handle-Prototype-Race-Target-" +
           std::to_wstring(GetCurrentProcessId()) + L".txt";
       const std::wstring raceLeafPath = directoryPath + L"\\race-open.dat";
+      const std::wstring raceMovedPath = directoryPath + L"\\race-moved.dat";
       UniqueHandle target(CreateFileW(raceTarget.c_str(), GENERIC_READ | GENERIC_WRITE,
           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
           FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -644,7 +645,7 @@ int RunSelfTest() {
           UniqueHandle openedLink = OpenRelativeFile(directory.get(), L"race-open.dat",
               raceAccess, FILE_OPEN);
           if (!openedLink || openedLink.get() == INVALID_HANDLE_VALUE ||
-              !DeleteFileW(raceLeafPath.c_str())) {
+              !MoveFileExW(raceLeafPath.c_str(), raceMovedPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             std::wcerr << L"Unable to open/remove reparse entry for replacement race\n";
             result = 39;
           } else {
@@ -659,12 +660,13 @@ int RunSelfTest() {
             }
             replacementFile.reset();
             openedLink.reset();
+            DeleteFileW(raceMovedPath.c_str());
 
             if (result == 0) {
               UniqueHandle openedRegular = OpenRelativeFile(directory.get(), L"race-open.dat",
                   raceAccess, FILE_OPEN);
               if (!openedRegular || openedRegular.get() == INVALID_HANDLE_VALUE ||
-                  !DeleteFileW(raceLeafPath.c_str()) ||
+                  !MoveFileExW(raceLeafPath.c_str(), raceMovedPath.c_str(), MOVEFILE_REPLACE_EXISTING) ||
                   !CreateSymbolicLinkW(raceLeafPath.c_str(), raceTarget.c_str(), symlinkFlags) ||
                   !IsRegularNonReparseFile(openedRegular.get()) ||
                   !WriteAll(openedRegular.get(), "SAFE", 4) ||
@@ -681,12 +683,15 @@ int RunSelfTest() {
                   std::wcout << L"PASS: pathname replacement after open cannot redirect same-handle validation or writes\n";
                 }
               }
+              openedRegular.reset();
+              DeleteFileW(raceMovedPath.c_str());
             }
           }
         }
       }
       target.reset();
       DeleteFileW(raceLeafPath.c_str());
+      DeleteFileW(raceMovedPath.c_str());
       DeleteFileW(raceTarget.c_str());
     }
     if (result == 0) {
