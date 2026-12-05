@@ -318,6 +318,8 @@ bool RunCrossUserDenialTest(const std::wstring& executable) {
   std::wstring expectedLogonSid;
   if (password.empty() || !GetCurrentUserSidString(expectedUserSid) ||
       !GetCurrentLogonSid(expectedLogonSid) || !CreateProbeLocalUser(userName, password)) return false;
+  std::wcout << L"Pipe server identity: user=" << expectedUserSid
+             << L", logon=" << expectedLogonSid << L"\n";
 
   const std::wstring pipeName = L"\\\\.\\pipe\\YCDesk.NativeBoundary.CrossUser." + suffix;
   PROCESS_INFORMATION server{};
@@ -361,11 +363,8 @@ int RunDeniedClient(const std::wstring& pipeName, const std::wstring& expectedUs
   if (!GetCurrentUserSidString(actualUserSid) || !GetCurrentLogonSid(actualLogonSid)) return 53;
   std::wcout << L"Cross-user probe identity: user=" << actualUserSid
              << L", logon=" << actualLogonSid << L"\n";
-  if (actualUserSid == expectedUserSid || actualLogonSid == expectedLogonSid) {
-    std::wcerr << L"Probe process did not receive a distinct user/logon identity. Expected user="
-               << expectedUserSid << L", logon=" << expectedLogonSid << L"\n";
-    return 54;
-  }
+  if (actualUserSid == expectedUserSid) return 54;
+  if (actualLogonSid == expectedLogonSid) return 55;
   if (!WaitNamedPipeW(pipeName.c_str(), 5000)) {
     std::wcerr << Win32Error(L"WaitNamedPipeW(denied client)") << L"\n";
     return 50;
