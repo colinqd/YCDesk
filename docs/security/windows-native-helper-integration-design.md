@@ -65,9 +65,9 @@ The helper must not expose a generic command runner, arbitrary filesystem path, 
 
 ### 4.0 Existing session-monitor limitation
 
-The current Node `session-monitor.js` polls `query session` every five seconds. Its current transition logic does not notify logoff when a session disappears entirely from the query output, and it does not treat an active session ID whose username/identity changes as a new identity. Its text parser is also dependent on command output formatting. These behaviors are not sufficient to revoke a pipe DACL or client authorization safely.
+The Node `session-monitor.js` polls `query session` every five seconds for application lifecycle coordination. The Phase 1.5 follow-up now emits logoff when an active session disappears from the query result, treats an active Session ID whose username changes as an old-identity logoff followed by a new-identity logon, handles disconnected-to-active transitions, and retains the previous snapshot when the query command fails. Its parser uses the reported column positions instead of assuming a fixed number of whitespace separators. Regression tests cover those transitions.
 
-The native helper must not use these callbacks as its source of truth for security authorization. It must enumerate Windows sessions and derive identity from session tokens itself. The Node monitor may remain for application UX/launch behavior, but it is not an authorization authority. Add regression coverage for session disappearance, same-session-ID identity replacement, disconnected/reconnected sessions, and logoff before production integration.
+This remains a best-effort UX/launch monitor: `query session` text output is not a security token, does not provide an Authentication LUID, and can be transient or localized. The native helper must not use these callbacks as its source of truth for security authorization. It must enumerate Windows sessions and derive identity from session tokens itself, including User SID, Logon SID, Session ID, and Authentication LUID. The Node monitor is not an authorization authority and must never directly grant or revoke a pipe DACL.
 
 ### 4.1 Pipe ACL
 
