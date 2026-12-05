@@ -504,6 +504,23 @@ describe('Phase 2 核心链路加固与架构收敛验证', () => {
       expect(global.connectionHealthCache.disconnected).toBe(false)
       expect(global.connectionHealthCache.connectionState).toBe('connected')
       expect(global.connectionHealthCache.lastUpdated).toBeGreaterThan(0)
+
+      global.connectionHealthCache = {
+        connected: false,
+        dataChannelOpen: false,
+        disconnected: true,
+        connectionState: 'new',
+        lastUpdated: 0
+      }
+      onListeners['watchdog-status-response']({ sender: mockMainWindow.webContents, senderFrame: mockMainFrame }, {
+        connected: true,
+        dataChannelOpen: true,
+        disconnected: false,
+        connectionState: 'connected'
+      })
+      expect(global.connectionHealthCache.connected).toBe(false)
+      expect(global.connectionHealthCache.dataChannelOpen).toBe(false)
+      expect(global.connectionHealthCache.lastUpdated).toBe(0)
       delete global.connectionHealthCache
     })
   })
