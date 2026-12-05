@@ -587,6 +587,36 @@ int RunSelfTest() {
       DeleteFileW(externalTarget.c_str());
     }
     if (result == 0) {
+      const std::wstring junctionTarget = std::wstring(tempPath) + L"YCDesk-Handle-Prototype-Junction-Target-" +
+          std::to_wstring(GetCurrentProcessId());
+      const std::wstring junctionPath = directoryPath + L"\junction-probe";
+      if (!CreateDirectoryW(junctionTarget.c_str(), nullptr)) {
+        std::wcerr << ErrorText(L"CreateDirectoryW(junction target)") << L"\n";
+        result = 34;
+      } else if (!CreateDirectoryJunction(junctionPath, junctionTarget)) {
+        std::wcerr << ErrorText(L"CreateDirectoryJunction") << L"\n";
+        result = 35;
+      } else {
+        UniqueHandle junction = OpenRelativeDirectory(directory.get(), L"junction-probe",
+            FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE, FILE_OPEN);
+        FILE_ATTRIBUTE_TAG_INFO junctionTag{};
+        if (!junction || junction.get() == INVALID_HANDLE_VALUE ||
+            !GetFileInformationByHandleEx(junction.get(), FileAttributeTagInfo,
+                &junctionTag, sizeof(junctionTag)) ||
+            (junctionTag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+            (junctionTag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 ||
+            junctionTag.ReparseTag != IO_REPARSE_TAG_MOUNT_POINT) {
+          std::wcerr << L"Handle-relative directory open did not expose the junction reparse point\n";
+          result = 36;
+        } else {
+          std::wcout << L"PASS: handle-relative open exposes a directory junction without following its target\n";
+        }
+        junction.reset();
+        RemoveDirectoryW(junctionPath.c_str());
+        RemoveDirectoryW(junctionTarget.c_str());
+      }
+    }
+    if (result == 0) {
       const std::wstring movedDirectory = directoryPath + L".moved";
       const std::wstring movedProbe = movedDirectory + L"\\race-probe.dat";
       const std::wstring decoyProbe = directoryPath + L"\\race-probe.dat";
