@@ -69,4 +69,54 @@ describe('YCDesk service control pipe authentication', () => {
       authKey.fill(0)
     }
   })
+
+  it('bounds unauthenticated connections separately from authenticated clients', () => {
+    const authKey = Buffer.alloc(32, 0x6a)
+    const server = new PipeServer({ authKey, logger: { info() {}, warn() {}, error() {} } })
+
+    class FakeClient extends (require('events').EventEmitter) {
+      constructor() {
+        super()
+        this.destroyed = false
+        this.writable = true
+        this.writes = []
+      }
+
+      write(data) {
+        this.writes.push(Buffer.from(data))
+        return true
+      }
+
+      destroy() {
+        if (this.destroyed) return
+        this.destroyed = true
+        this.writable = false
+        this.emit('close')
+      }
+    }
+
+    const first = new FakeClient()
+    const second = new FakeClient()
+    const rejected = new FakeClient()
+    const replacement = new FakeClient()
+
+    try {
+      server._handleClient(first)
+      server._handleClient(second)
+      expect(server._pendingAuthClients.size).toBe(2)
+
+      server._handleClient(rejected)
+      expect(rejected.destroyed).toBe(true)
+      expect(server._pendingAuthClients.size).toBe(2)
+
+      first.destroy()
+      server._handleClient(replacement)
+      expect(server._pendingAuthClients.size).toBe(2)
+      expect(server._clients.has(replacement)).toBe(true)
+    } finally {
+      server.stop()
+      authKey.fill(0)
+    }
+  })
+
 })
