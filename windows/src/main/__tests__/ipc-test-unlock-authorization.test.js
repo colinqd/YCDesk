@@ -1,17 +1,13 @@
 import { describe, it, expect, vi } from 'vitest'
 
-const { handlers, ipcMain } = vi.hoisted(() => {
-  const handlers = new Map()
-  return {
-    handlers,
-    ipcMain: {
-      handle: (channel, handler) => handlers.set(channel, handler),
-      on: () => {}
-    }
-  }
-})
+const { handlers } = vi.hoisted(() => ({ handlers: new Map() }))
 
-vi.mock('electron', () => ({ ipcMain }))
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (channel, handler) => handlers.set(channel, handler),
+    on: () => {}
+  }
+}))
 
 const { register } = require('../ipc/ipc-test-unlock')
 
