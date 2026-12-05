@@ -32,20 +32,6 @@ struct FIELD_STATE_PAIR {
     CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE cpfis;
 };
 
-// Unlock IPC Client
-class UnlockIpcClient {
-public:
-    UnlockIpcClient();
-    ~UnlockIpcClient();
-
-    bool Connect();
-    bool Disconnect();
-    bool RequestUnlock(_Outptr_result_z_ PWSTR* ppszUsername, _Outptr_result_z_ PWSTR* ppszPassword);
-
-private:
-    HANDLE _hPipe;
-};
-
 // Forward declaration
 class YCDeskCredential;
 
