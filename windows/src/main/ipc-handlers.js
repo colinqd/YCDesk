@@ -75,6 +75,7 @@ function safeIpcHandler(handler, handlerName, allowedWindow = 'either') {
 }
 
 const mainOnlySafeIpcHandler = (handler, handlerName) => safeIpcHandler(handler, handlerName, 'main')
+const remoteOnlySafeIpcHandler = (handler, handlerName) => safeIpcHandler(handler, handlerName, 'remote')
 
 function init(deviceIdParam, loggerParam) {
   deviceId = deviceIdParam
@@ -93,7 +94,7 @@ function init(deviceIdParam, loggerParam) {
   ipcWindow.register(mainOnlySafeIpcHandler, {
     minimizeMainWindow, maximizeMainWindow, closeMainWindow, showMainWindow
   })
-  ipcWindowMsg.register(safeIpcHandler, getRemoteWindow, getMainWindow, log, { createRemoteWindow })
+  ipcWindowMsg.register(safeIpcHandler, getRemoteWindow, getMainWindow, log, { createRemoteWindow }, mainOnlySafeIpcHandler, remoteOnlySafeIpcHandler)
   ipcInput.register(safeIpcHandler, log, getMainWindow, inputHandler, getRemoteWindow, isAuthorizedIpcSender)
   ipcAuth.register(safeIpcHandler, authManager, getMainWindow)
 
