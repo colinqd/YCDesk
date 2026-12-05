@@ -8,6 +8,7 @@
 #include <vector>
 #include <memory>
 #include <cstring>
+#include <cstddef>
 
 #ifndef NT_SUCCESS
 #define NT_SUCCESS(Status) (((NTSTATUS)(Status)) >= 0)
@@ -191,7 +192,8 @@ UniqueHandle OpenRelativeFile(HANDLE directory, const std::wstring& leaf,
 bool RenameWithinDirectory(HANDLE file, HANDLE directory, const std::wstring& newLeaf) {
   if (!IsSafeLeafName(newLeaf)) return false;
   const DWORD nameBytes = static_cast<DWORD>(newLeaf.size() * sizeof(WCHAR));
-  std::vector<BYTE> storage(sizeof(FILE_RENAME_INFO) + nameBytes);
+  const size_t infoSize = offsetof(FILE_RENAME_INFO, FileName) + nameBytes;
+  std::vector<BYTE> storage(infoSize);
   auto* renameInfo = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
   std::memset(renameInfo, 0, storage.size());
   renameInfo->ReplaceIfExists = TRUE;
@@ -199,7 +201,7 @@ bool RenameWithinDirectory(HANDLE file, HANDLE directory, const std::wstring& ne
   renameInfo->FileNameLength = nameBytes;
   std::memcpy(renameInfo->FileName, newLeaf.data(), nameBytes);
   return SetFileInformationByHandle(file, FileRenameInfo, renameInfo,
-      static_cast<DWORD>(storage.size())) != FALSE;
+      static_cast<DWORD>(infoSize)) != FALSE;
 }
 
 bool WriteAll(HANDLE file, const char* bytes, DWORD length) {
@@ -246,7 +248,7 @@ int RunSelfTest() {
   {
     UniqueHandle directory(CreateFileW(directoryPath.c_str(),
         FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL |
-            FILE_ADD_FILE | FILE_DELETE_CHILD,
+            FILE_ADD_FILE | FILE_DELETE_CHILD | DELETE,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     if (!directory || directory.get() == INVALID_HANDLE_VALUE) result = 14;
