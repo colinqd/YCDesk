@@ -10,6 +10,12 @@
 #include <wincred.h>
 #include <wincrypt.h>
 
+static void SecureFreeCredentialString(PWSTR value) {
+    if (!value) return;
+    const size_t charCount = wcslen(value) + 1;
+    SecureZeroMemory(value, charCount * sizeof(WCHAR));
+    CoTaskMemFree(value);
+}
 
 static bool IsFreshUnlockFlag() {
     const wchar_t* flagPath = L"C:\\ProgramData\\YCDesk\\unlock_ready.flag";
@@ -128,8 +134,14 @@ static bool ReadDpapiCredentialFile(PWSTR* ppszUsername, PWSTR* ppszPassword) {
                 passwordLength * sizeof(WCHAR));
             (*ppszPassword)[passwordLength] = L'\0';
         } else {
-            if (*ppszUsername) CoTaskMemFree(*ppszUsername);
-            if (*ppszPassword) CoTaskMemFree(*ppszPassword);
+            if (*ppszUsername) {
+                SecureZeroMemory(*ppszUsername, (usernameLength + 1) * sizeof(WCHAR));
+                CoTaskMemFree(*ppszUsername);
+            }
+            if (*ppszPassword) {
+                SecureZeroMemory(*ppszPassword, (passwordLength + 1) * sizeof(WCHAR));
+                CoTaskMemFree(*ppszPassword);
+            }
             *ppszUsername = NULL;
             *ppszPassword = NULL;
         }
@@ -1147,8 +1159,8 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
         _nEmptyPasswordCount++;
         _bAutoUnlockFailed = true;
         
-        if (pszUsername) CoTaskMemFree(pszUsername);
-        if (pszPassword) CoTaskMemFree(pszPassword);
+        SecureFreeCredentialString(pszUsername);
+        SecureFreeCredentialString(pszPassword);
         
         return S_OK;
     }
@@ -1195,9 +1207,12 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
     HRESULT hrAuthPackage = RetrieveNegotiateAuthPackage(&authPackage);
     if (FAILED(hrAuthPackage)) {
         LogToFile("GetSerialization: Failed to get auth package, hr=0x%08X", hrAuthPackage);
-        // Cannot use a default - must fail here
+        // Cannot use a default - must fail here. Erase the one-shot plaintext
+        // credentials before returning so this failure path does not retain them.
         _bAutoUnlockFailed = true;
         _nEmptyPasswordCount = MAX_EMPTY_PASSWORD_ATTEMPTS;
+        SecureFreeCredentialString(pszUsername);
+        SecureFreeCredentialString(pszPassword);
         return S_OK;
     }
 
@@ -1234,7 +1249,12 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
         // Cleanup the KERB buffers
         if (kiul.Logon.LogonDomainName.Buffer) CoTaskMemFree(kiul.Logon.LogonDomainName.Buffer);
         if (kiul.Logon.UserName.Buffer) CoTaskMemFree(kiul.Logon.UserName.Buffer);
-        if (kiul.Logon.Password.Buffer) CoTaskMemFree(kiul.Logon.Password.Buffer);
+        if (kiul.Logon.Password.Buffer) {
+            if (kiul.Logon.Password.MaximumLength > 0) {
+                SecureZeroMemory(kiul.Logon.Password.Buffer, kiul.Logon.Password.MaximumLength);
+            }
+            CoTaskMemFree(kiul.Logon.Password.Buffer);
+        }
     } else {
         LogToFile("GetSerialization: Failed to init kerb, hr=0x%08X", hrKerb);
         _bAutoUnlockFailed = true;
@@ -1242,8 +1262,8 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
 
     if (pszDomain) CoTaskMemFree(pszDomain);
     if (pszUser) CoTaskMemFree(pszUser);
-    if (pszUsername) CoTaskMemFree(pszUsername);
-    if (pszPassword) CoTaskMemFree(pszPassword);
+    SecureFreeCredentialString(pszUsername);
+    SecureFreeCredentialString(pszPassword);
 
     return S_OK;
 }
