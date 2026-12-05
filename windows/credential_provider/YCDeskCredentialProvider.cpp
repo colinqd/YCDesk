@@ -17,41 +17,55 @@ static void SecureFreeCredentialString(PWSTR value) {
     CoTaskMemFree(value);
 }
 
+static bool MarkFileForDeletion(HANDLE hFile) {
+    if (hFile == INVALID_HANDLE_VALUE) return false;
+    FILE_DISPOSITION_INFO disposition = {};
+    disposition.DeleteFile = TRUE;
+    return SetFileInformationByHandle(
+        hFile, FileDispositionInfo, &disposition, sizeof(disposition)) != FALSE;
+}
+
 static bool IsFreshUnlockFlag() {
     const wchar_t* flagPath = L"C:\\ProgramData\\YCDesk\\unlock_ready.flag";
-    HANDLE hFlag = CreateFileW(flagPath, GENERIC_READ, FILE_SHARE_READ,
-        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    HANDLE hFlag = CreateFileW(
+        flagPath, GENERIC_READ | DELETE, FILE_SHARE_READ,
+        NULL, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (hFlag == INVALID_HANDLE_VALUE) return false;
+
+    BY_HANDLE_FILE_INFORMATION fileInfo = {};
+    const bool regularFile = GetFileInformationByHandle(hFlag, &fileInfo) &&
+        !(fileInfo.dwFileAttributes &
+            (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
 
     char buffer[64] = {};
     DWORD bytesRead = 0;
-    const bool readOk = ReadFile(hFlag, buffer, sizeof(buffer) - 1, &bytesRead, NULL) &&
+    const bool readOk = regularFile &&
+        ReadFile(hFlag, buffer, sizeof(buffer) - 1, &bytesRead, NULL) &&
         bytesRead > 0 && bytesRead < sizeof(buffer) - 1;
+
+    bool fresh = false;
+    if (readOk) {
+        char* parseEnd = NULL;
+        const __int64 flagTime = _strtoi64(buffer, &parseEnd, 10);
+        if (parseEnd != buffer && parseEnd && *parseEnd == '\0') {
+            FILETIME fileTime = {};
+            GetSystemTimeAsFileTime(&fileTime);
+            ULARGE_INTEGER now = {};
+            now.LowPart = fileTime.dwLowDateTime;
+            now.HighPart = fileTime.dwHighDateTime;
+            const __int64 nowMillis =
+                (now.QuadPart / 10000ULL) - 11644473600000ULL;
+            const __int64 elapsed = nowMillis - flagTime;
+            fresh = elapsed >= 0 && elapsed < 60000;
+        }
+    }
+
+    // Consume the exact object opened and inspected. Never re-resolve the path
+    // for deletion, and fail closed if the one-shot marker cannot be removed.
+    const bool deleted = regularFile && MarkFileForDeletion(hFlag);
     CloseHandle(hFlag);
-    if (!readOk) {
-        DeleteFileW(flagPath);
-        return false;
-    }
-
-    char* end = NULL;
-    const __int64 flagTime = _strtoi64(buffer, &end, 10);
-    if (end == buffer || !end || *end != '\0') {
-        DeleteFileW(flagPath);
-        return false;
-    }
-
-    FILETIME fileTime = {};
-    GetSystemTimeAsFileTime(&fileTime);
-    ULARGE_INTEGER now = {};
-    now.LowPart = fileTime.dwLowDateTime;
-    now.HighPart = fileTime.dwHighDateTime;
-    const __int64 nowMillis = (now.QuadPart / 10000ULL) - 11644473600000ULL;
-    const __int64 elapsed = nowMillis - flagTime;
-    if (elapsed < 0 || elapsed >= 60000) {
-        DeleteFileW(flagPath);
-        return false;
-    }
-    return true;
+    return fresh && deleted;
 }
 
 static bool ReadDpapiCredentialFile(PWSTR* ppszUsername, PWSTR* ppszPassword) {
@@ -67,10 +81,12 @@ static bool ReadDpapiCredentialFile(PWSTR* ppszUsername, PWSTR* ppszPassword) {
 
     BY_HANDLE_FILE_INFORMATION fileInfo = {};
     const bool regularFile = GetFileInformationByHandle(hFile, &fileInfo) &&
-        !(fileInfo.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
+        !(fileInfo.dwFileAttributes &
+            (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
     LARGE_INTEGER fileSize = {};
     bool readOk = regularFile && GetFileSizeEx(hFile, &fileSize) &&
         fileSize.QuadPart >= 32 && fileSize.QuadPart <= 64 * 1024;
+
     std::vector<BYTE> encrypted;
     if (readOk) {
         encrypted.resize(static_cast<size_t>(fileSize.QuadPart));
@@ -79,9 +95,10 @@ static bool ReadDpapiCredentialFile(PWSTR* ppszUsername, PWSTR* ppszPassword) {
             static_cast<DWORD>(encrypted.size()), &bytesRead, NULL) &&
             bytesRead == encrypted.size();
     }
+
+    // Delete the same file object whose attributes and contents were checked.
+    const bool deleted = regularFile && MarkFileForDeletion(hFile);
     CloseHandle(hFile);
-    // A handoff is single-use, including malformed or undecryptable payloads.
-    const BOOL deleted = DeleteFileW(credentialPath);
 
     if (!readOk || !deleted || encrypted.empty()) {
         if (!encrypted.empty()) SecureZeroMemory(encrypted.data(), encrypted.size());
