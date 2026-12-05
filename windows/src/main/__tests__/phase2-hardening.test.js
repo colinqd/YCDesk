@@ -453,20 +453,18 @@ describe('Phase 2 核心链路加固与架构收敛验证', () => {
         webContents: { mainFrame: mockRemoteFrame, isDestroyed: () => false },
         isDestroyed: () => false
       }
-      const mocks = {
-        electron: mockElectron,
-        './window-manager': {
-          getMainWindow: () => mockMainWindow,
-          getRemoteWindow: () => mockRemoteWindow,
-          minimizeMainWindow: () => {},
-          maximizeMainWindow: () => {},
-          closeMainWindow: () => {},
-          showMainWindow: () => {},
-          createRemoteWindow: () => mockRemoteWindow
-        }
-      }
+      const mocks = { electron: mockElectron }
       for (const dep of subDeps) {
         mocks[dep] = noopModule
+      }
+      mocks['./window-manager'] = {
+        getMainWindow: () => mockMainWindow,
+        getRemoteWindow: () => mockRemoteWindow,
+        minimizeMainWindow: () => {},
+        maximizeMainWindow: () => {},
+        closeMainWindow: () => {},
+        showMainWindow: () => {},
+        createRemoteWindow: () => mockRemoteWindow
       }
 
       Module._load = function (request) {
