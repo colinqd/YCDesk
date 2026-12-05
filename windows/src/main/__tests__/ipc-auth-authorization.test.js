@@ -63,3 +63,36 @@ describe.each([
     expect(authManager.hasPassword).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('Windows auto-unlock IPC authorization', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    state.handlers.clear()
+  })
+
+  it('rejects non-main-window senders before reading or writing saved credentials', async () => {
+    const credentialsManager = {
+      getUnlockPassword: vi.fn(),
+      saveUnlockPassword: vi.fn(),
+      clearUnlockPassword: vi.fn()
+    }
+    const mainFrame = {}
+    const webContents = { mainFrame }
+    const mainWindow = { webContents, isDestroyed: () => false }
+
+    require('../ipc/ipc-auto-unlock').register(
+      (handler) => handler,
+      credentialsManager,
+      null,
+      () => mainWindow
+    )
+
+    const result = await state.handlers.get('auto-unlock-get-status')({
+      sender: {},
+      senderFrame: {}
+    })
+
+    expect(result).toEqual({ success: false, error: 'UNAUTHORIZED_IPC_SENDER' })
+    expect(credentialsManager.getUnlockPassword).not.toHaveBeenCalled()
+  })
+})
