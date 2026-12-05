@@ -5,6 +5,51 @@ const { execFileSync } = require('child_process')
 
 const logger = createLogger()
 
+function applyCredentialDirectoryAcl(directoryPath, currentUserSid, runExecFileSync = execFileSync) {
+  if (typeof directoryPath !== 'string' || !directoryPath ||
+      typeof currentUserSid !== 'string' || !/^S-1-5-[0-9-]+$/.test(currentUserSid)) {
+    throw new Error('credential_directory_acl_identity_invalid');
+  }
+
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$path = $env:YCDESK_ACL_PATH",
+    "$userSid = $env:YCDESK_ACL_USER_SID",
+    "if (-not (Test-Path -LiteralPath $path -PathType Container)) { throw 'credential_directory_missing' }",
+    "$acl = Get-Acl -LiteralPath $path",
+    "$acl.SetAccessRuleProtection($true, $false)",
+    "foreach ($existingRule in @($acl.Access)) { [void]$acl.RemoveAccessRuleSpecific($existingRule) }",
+    "$inherit = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit",
+    "$rights = [System.Security.AccessControl.FileSystemRights]::FullControl",
+    "$propagation = [System.Security.AccessControl.PropagationFlags]::None",
+    "$allow = [System.Security.AccessControl.AccessControlType]::Allow",
+    "foreach ($sidValue in @($userSid, 'S-1-5-18', 'S-1-5-32-544')) {",
+    "  $identity = New-Object System.Security.Principal.SecurityIdentifier -ArgumentList $sidValue",
+    "  $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($identity, $rights, $inherit, $propagation, $allow)",
+    "  [void]$acl.AddAccessRule($rule)",
+    "}",
+    "Set-Acl -LiteralPath $path -AclObject $acl",
+    "$verified = Get-Acl -LiteralPath $path",
+    "if (-not $verified.AreAccessRulesProtected -or $verified.Access.Count -ne 3) { throw 'credential_directory_acl_verification_failed' }",
+    "$actual = @($verified.Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)",
+    "$expected = @($userSid, 'S-1-5-18', 'S-1-5-32-544' | Sort-Object -Unique)",
+    "if ($actual.Count -ne 3 -or (Compare-Object $expected $actual)) { throw 'credential_directory_acl_identity_mismatch' }",
+    "foreach ($rule in $verified.Access) { if ($rule.AccessControlType -ne $allow -or $rule.FileSystemRights -ne $rights -or $rule.InheritanceFlags -ne $inherit -or $rule.PropagationFlags -ne $propagation) { throw 'credential_directory_acl_rule_mismatch' } }"
+  ].join("\n");
+
+  runExecFileSync('powershell.exe', [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
+  ], {
+    env: {
+      ...process.env,
+      YCDESK_ACL_PATH: directoryPath,
+      YCDESK_ACL_USER_SID: currentUserSid
+    },
+    windowsHide: true,
+    stdio: 'ignore'
+  });
+}
+
 function protectCredentialBuffer(plainBuffer, runExecFileSync = execFileSync) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
@@ -111,14 +156,7 @@ class UnlockIpcServer {
       if (!sidMatch) throw new Error('current_user_sid_unavailable')
       const currentUserSid = sidMatch[1]
 
-      require('child_process').execFileSync('icacls', [
-        flagDir,
-        '/inheritance:r',
-        '/grant:r',
-        `*${currentUserSid}:(OI)(CI)F`,
-        '*S-1-5-18:(OI)(CI)F',
-        '*S-1-5-32-544:(OI)(CI)F'
-      ], { stdio: 'ignore', windowsHide: true })
+      applyCredentialDirectoryAcl(flagDir, currentUserSid)
 
       // Remove orphaned temporary credential files from interrupted older handoffs.
       for (const entry of fs.readdirSync(flagDir)) {
@@ -182,5 +220,6 @@ class UnlockIpcServer {
 
 const unlockIpcServer = new UnlockIpcServer()
 unlockIpcServer.protectCredentialBuffer = protectCredentialBuffer
+unlockIpcServer.applyCredentialDirectoryAcl = applyCredentialDirectoryAcl
 
 module.exports = unlockIpcServer
