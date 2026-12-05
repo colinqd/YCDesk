@@ -28,7 +28,7 @@ static bool IsFreshUnlockFlag() {
 
     char* end = NULL;
     const __int64 flagTime = _strtoi64(buffer, &end, 10);
-    if (end == buffer || !end || *end != '\\0') {
+    if (end == buffer || !end || *end != '\0') {
         DeleteFileW(flagPath);
         return false;
     }
