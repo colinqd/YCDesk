@@ -5,6 +5,23 @@ const path = require('path')
 const net = require('net')
 const Module = require('module')
 
+function readSocketBytes(socket, length) {
+  return new Promise((resolve, reject) => {
+    let buffer = Buffer.alloc(0)
+    const onData = (chunk) => {
+      buffer = Buffer.concat([buffer, chunk])
+      if (buffer.length < length) return
+      socket.removeListener('data', onData)
+      const result = buffer.subarray(0, length)
+      const remaining = buffer.subarray(length)
+      if (remaining.length > 0) socket.unshift(remaining)
+      resolve(result)
+    }
+    socket.on('data', onData)
+    socket.once('error', reject)
+  })
+}
+
 describe('Phase 4 稳定性、模块拆分与多端同步测试', () => {
   const tempDirs = []
 
@@ -216,6 +233,7 @@ describe('Phase 4 稳定性、模块拆分与多端同步测试', () => {
   // ==========================================================================
   describe('PipeServer 生命周期与异常帧防护', () => {
     const PipeServer = require('../../../service/pipe-server')
+    const pipeAuth = require('../../../service/pipe-auth')
 
     it('应支持局部 Socket 启动、处理合法协议并拒绝超大帧后干净关闭', async () => {
       const sockDir = makeTempDir('ycdesk-pipe-')
@@ -223,8 +241,10 @@ describe('Phase 4 稳定性、模块拆分与多端同步测试', () => {
       const sockPath = process.platform === 'win32'
         ? `\\\\.\\pipe\\YCDeskTest-${process.pid}-${Date.now()}`
         : path.join(sockDir, 'control.sock')
+      const authKey = Buffer.alloc(32, 0x4d)
       const server = new PipeServer({
         pipePath: sockPath,
+        authKey,
         logger: { info: () => {}, warn: () => {}, error: () => {} }
       })
 
@@ -235,23 +255,13 @@ describe('Phase 4 稳定性、模块拆分与多端同步测试', () => {
 
       const client = net.createConnection(sockPath)
       await new Promise((resolve) => client.once('connect', resolve))
-      // On Windows named pipes, the client connect event can run before the
-      // server connection callback has added the client to its tracked set.
-      await new Promise((resolve, reject) => {
-        const deadline = Date.now() + 1000
-        const waitForServerAccept = () => {
-          if (server.hasElectronConnection()) {
-            resolve()
-            return
-          }
-          if (Date.now() >= deadline) {
-            reject(new Error('PipeServer did not register the connected client'))
-            return
-          }
-          setTimeout(waitForServerAccept, 10)
-        }
-        waitForServerAccept()
-      })
+      const challenge = await readSocketBytes(client, 4 + pipeAuth.NONCE_BYTES)
+      expect(challenge.subarray(0, 4).toString('ascii')).toBe('YCHL')
+      const proof = pipeAuth.createProof(authKey, challenge.subarray(4))
+      client.write(Buffer.concat([Buffer.from('YCAU'), proof]))
+      proof.fill(0)
+      const acknowledgement = await readSocketBytes(client, 4)
+      expect(acknowledgement.toString('ascii')).toBe('YCAK')
       expect(server.hasElectronConnection()).toBe(true)
 
       // 发送 CMD_GET_SIGNALING_STATUS (0x0060)
@@ -289,6 +299,7 @@ describe('Phase 4 稳定性、模块拆分与多端同步测试', () => {
 
       client.destroy()
       server.stop()
+      authKey.fill(0)
       expect(server.hasElectronConnection()).toBe(false)
     })
   })
