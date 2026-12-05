@@ -492,7 +492,7 @@ describe('Phase 2 核心链路加固与架构收敛验证', () => {
       }
 
       expect(typeof onListeners['watchdog-status-response']).toBe('function')
-      onListeners['watchdog-status-response']({ sender: mockMainWindow.webContents, senderFrame: mockMainFrame }, {
+      onListeners['watchdog-status-response']({ sender: mockRemoteWindow.webContents, senderFrame: mockRemoteFrame }, {
         connected: true,
         dataChannelOpen: true,
         disconnected: false,
