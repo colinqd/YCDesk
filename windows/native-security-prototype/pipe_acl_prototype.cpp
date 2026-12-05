@@ -303,7 +303,17 @@ bool RunCrossUserDenialTest(const std::wstring& executable) {
   if (!SpawnChild(executable, L"--server", pipeName, server)) {
     std::wcerr << Win32Error(L"CreateProcessW(cross-user server)") << L"\n";
   } else {
-    if (WaitNamedPipeW(pipeName.c_str(), 10000)) {
+    bool pipeReady = false;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+      if (WaitNamedPipeW(pipeName.c_str(), 100)) {
+        pipeReady = true;
+        break;
+      }
+      const DWORD error = GetLastError();
+      if (error != ERROR_FILE_NOT_FOUND && error != ERROR_SEM_TIMEOUT) break;
+      Sleep(50);
+    }
+    if (pipeReady) {
       passed = RunDeniedClientAsUser(executable, userName, password, pipeName);
     } else {
       std::wcerr << Win32Error(L"WaitNamedPipeW(cross-user probe)") << L"\n";
