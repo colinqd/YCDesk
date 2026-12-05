@@ -12,9 +12,6 @@
  * 用法:
  *   node elevate-cli.js <action>
  *
- * 环境变量:
- *   YCDESK_NODE_EXE   强制指定 node.exe 路径（可选）
- *
  * 退出码:
  *   0  成功
  *   1  失败
@@ -27,6 +24,7 @@ const path = require('path')
 const fs = require('fs')
 const { execSync } = require('child_process')
 const serviceDataStore = require('./service-data-store')
+const serviceInstallSecurity = require('./service-install-security')
 
 // ===== 配置 =====
 const SVC_NAME = 'YCDeskService'
@@ -40,19 +38,16 @@ const SVC_ID = 'ycdeskservice'
 const SERVICE_APP_DIR = path.resolve(__dirname)
 const SCRIPT_PATH = path.join(SERVICE_APP_DIR, 'service-daemon.js')
 
-// node.exe 路径：优先使用环境变量，其次 process.execPath（dev 模式下就是系统 node）
+// The CLI must itself be launched by the same machine-protected Node.js binary
+// that will host the LocalSystem service. Never trust PATH or user environment overrides.
 function resolveNodeExe() {
-  if (process.env.YCDESK_NODE_EXE && fs.existsSync(process.env.YCDESK_NODE_EXE)) {
-    return process.env.YCDESK_NODE_EXE
+  const trustedNodeExe = serviceInstallSecurity.findTrustedNodeExe()
+  if (!trustedNodeExe ||
+      path.resolve(process.execPath).toLowerCase() !== path.resolve(trustedNodeExe).toLowerCase()) {
+    throw new Error('Trusted machine-wide Node.js runtime is required')
   }
-  // dev 模式下 process.execPath 就是 node.exe
-  if (process.execPath && process.execPath.toLowerCase().endsWith('node.exe')) {
-    return process.execPath
-  }
-  return 'node.exe' // 回退到 PATH 查找
+  return trustedNodeExe
 }
-
-const NODE_EXE = resolveNodeExe()
 
 // ===== 日志（同时输出到 stdout 与日志文件）=====
 const LOG_DIR = path.join(process.env.TEMP || process.env.TMP || '.', 'ycdesk')
@@ -85,7 +80,7 @@ function checkPrerequisites() {
     log('ERROR', 'node-windows 未安装: ' + path.join(SERVICE_APP_DIR, 'node_modules', 'node-windows'))
     return false
   }
-  for (const requiredFile of ['service-data-store.js', 'auth-token-store.js', 'pipe-auth.js', 'Provision-AuthToken.ps1']) {
+  for (const requiredFile of ['service-data-store.js', 'auth-token-store.js', 'pipe-auth.js', 'service-install-security.js', 'Provision-AuthToken.ps1']) {
     if (!fs.existsSync(path.join(SERVICE_APP_DIR, requiredFile))) {
       log('ERROR', '服务安全组件缺失: ' + requiredFile)
       return false
@@ -95,13 +90,14 @@ function checkPrerequisites() {
 }
 
 function getService() {
+  const nodeExe = resolveNodeExe()
   const Service = require('node-windows').Service
   return new Service({
     name: SVC_NAME,
     id: SVC_ID,
     description: SVC_DESC,
     script: SCRIPT_PATH,
-    execPath: NODE_EXE,
+    execPath: nodeExe,
     workingdirectory: SERVICE_APP_DIR,
     nodeOptions: ['--harmony', '--max_old_space_size=128'],
     env: [
@@ -122,10 +118,12 @@ function getService() {
 function install() {
   if (!checkPrerequisites()) return exitWith(1)
   try {
+    serviceInstallSecurity.assertTrustedServiceAppDirectory(SERVICE_APP_DIR)
+    resolveNodeExe()
     serviceDataStore.ensureSharedDataDirectory()
     log('INFO', 'ProgramData 服务目录 ACL 已设置')
   } catch (error) {
-    log('ERROR', 'ProgramData 安全目录初始化失败: ' + error.message)
+    log('ERROR', '服务安装路径、Node.js 或 ProgramData 安全检查失败: ' + error.message)
     return exitWith(1, 'PROGRAMDATA_ACL_FAILED')
   }
 
