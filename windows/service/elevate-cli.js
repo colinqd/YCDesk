@@ -26,6 +26,7 @@
 const path = require('path')
 const fs = require('fs')
 const { execSync } = require('child_process')
+const serviceDataStore = require('./service-data-store')
 
 // ===== 配置 =====
 const SVC_NAME = 'YCDeskService'
@@ -84,6 +85,12 @@ function checkPrerequisites() {
     log('ERROR', 'node-windows 未安装: ' + path.join(SERVICE_APP_DIR, 'node_modules', 'node-windows'))
     return false
   }
+  for (const requiredFile of ['service-data-store.js', 'auth-token-store.js', 'pipe-auth.js', 'Provision-AuthToken.ps1']) {
+    if (!fs.existsSync(path.join(SERVICE_APP_DIR, requiredFile))) {
+      log('ERROR', '服务安全组件缺失: ' + requiredFile)
+      return false
+    }
+  }
   return true
 }
 
@@ -114,6 +121,13 @@ function getService() {
 //      elevation-manager.js 一致
 function install() {
   if (!checkPrerequisites()) return exitWith(1)
+  try {
+    serviceDataStore.ensureSharedDataDirectory()
+    log('INFO', 'ProgramData 服务目录 ACL 已设置')
+  } catch (error) {
+    log('ERROR', 'ProgramData 安全目录初始化失败: ' + error.message)
+    return exitWith(1, 'PROGRAMDATA_ACL_FAILED')
+  }
 
   // 清理旧服务（之前的 P/Invoke 安装可能残留指向 Temp 目录的 binPath）
   try {
@@ -251,8 +265,15 @@ function doScInstall(settle) {
   try {
     const qry = execSync(`sc qc "${SVC_ID}"`, { stdio: 'pipe', encoding: 'utf8', timeout: 10000 })
     log('INFO', 'SCM 验证: ' + qry.replace(/\r?\n/g, ' ').trim().slice(0, 300))
+    const accountMatch = qry.match(/SERVICE_START_NAME\s*:\s*(.+)/i)
+    if (!accountMatch || !/^LocalSystem$/i.test(accountMatch[1].trim())) {
+      log('ERROR', '服务账户不是 LocalSystem，拒绝完成安装')
+      return settle(1, 'SERVICE_ACCOUNT_INVALID')
+    }
+    log('INFO', '服务账户验证通过: LocalSystem')
   } catch (e) {
-    log('WARN', 'SCM 验证失败: ' + safeError(e))
+    log('ERROR', 'SCM 服务账户验证失败: ' + safeError(e))
+    return settle(1, 'SERVICE_ACCOUNT_VERIFY_FAILED')
   }
 
   settle(0, 'OK')
