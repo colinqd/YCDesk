@@ -507,12 +507,17 @@ int RunSelfTest() {
           !RenameWithinDirectory(initialCrashState.get(), directory.get(), L"crash-state.dat")) {
         std::wcerr << L"Unable to prepare crash-injection baseline\n";
         result = 29;
-      } else if (!RunCrashChildProcess(directoryPath, L"before-rename", 90) ||
-                 !ReadRelativeState(directory.get(), L"crash-state.dat", "OLD!")) {
+      } else {
+        // Close the creator handle so the child test isolates directory-relative rename
+        // authorization from destination-handle sharing behavior.
+        initialCrashState.reset();
+      }
+      if (result == 0 && (!RunCrashChildProcess(directoryPath, L"before-rename", 90) ||
+                 !ReadRelativeState(directory.get(), L"crash-state.dat", "OLD!"))) {
         std::wcerr << L"Pre-rename process termination did not preserve the old state\n";
         result = 30;
-      } else if (!RunCrashChildProcess(directoryPath, L"after-rename", 91) ||
-                 !ReadRelativeState(directory.get(), L"crash-state.dat", "NEW!")) {
+      } else if (result == 0 && (!RunCrashChildProcess(directoryPath, L"after-rename", 91) ||
+                 !ReadRelativeState(directory.get(), L"crash-state.dat", "NEW!"))) {
         std::wcerr << L"Post-rename process termination did not preserve the new state\n";
         result = 31;
       } else {
