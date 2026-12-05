@@ -92,7 +92,7 @@ class UnlockIpcServer {
       fs.writeFileSync(flagFile, Date.now().toString(), { mode: 0o600 })
       logger.info('[UnlockIpcServer] 已写入受 ACL 保护的短时解锁凭据')
       return true
-    } catch (error) {
+    } catch {
       try { if (fs.existsSync(credTmpFile)) fs.unlinkSync(credTmpFile) } catch (_) {}
       try { if (fs.existsSync(flagFile)) fs.unlinkSync(flagFile) } catch (_) {}
       try { if (fs.existsSync(credFile)) fs.unlinkSync(credFile) } catch (_) {}
