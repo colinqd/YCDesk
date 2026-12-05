@@ -286,13 +286,31 @@ bool RunDeniedClientAsUser(const std::wstring& executable, const std::wstring& u
                            const std::wstring& expectedUserSid, const std::wstring& expectedLogonSid) {
   std::wstring command = L"\"" + executable + L"\" --denied-client \"" + pipeName +
       L"\" \"" + expectedUserSid + L"\" \"" + expectedLogonSid + L"\"";
+  HANDLE rawToken = nullptr;
+  if (!LogonUserW(userName.c_str(), L".", password.c_str(), LOGON32_LOGON_INTERACTIVE,
+          LOGON32_PROVIDER_DEFAULT, &rawToken)) {
+    std::wcerr << Win32Error(L"LogonUserW(probe user)") << L"\n";
+    return false;
+  }
+  UniqueHandle token(rawToken);
+  HANDLE rawCurrentToken = nullptr;
+  if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &rawCurrentToken)) {
+    UniqueHandle currentToken(rawCurrentToken);
+    for (const wchar_t* privilege : {SE_INCREASE_QUOTA_NAME, SE_ASSIGNPRIMARYTOKEN_NAME}) {
+      TOKEN_PRIVILEGES privileges{};
+      privileges.PrivilegeCount = 1;
+      if (LookupPrivilegeValueW(nullptr, privilege, &privileges.Privileges[0].Luid)) {
+        privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        AdjustTokenPrivileges(currentToken.get(), FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
+      }
+    }
+  }
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
-  if (!CreateProcessWithLogonW(userName.c_str(), L".", password.c_str(), 0,
-          executable.c_str(), command.data(), CREATE_NO_WINDOW, nullptr, nullptr,
-          &startup, &process)) {
-    std::wcerr << Win32Error(L"CreateProcessWithLogonW(probe user)") << L"\n";
+  if (!CreateProcessAsUserW(token.get(), executable.c_str(), command.data(), nullptr, nullptr,
+          FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
+    std::wcerr << Win32Error(L"CreateProcessAsUserW(probe user)") << L"\n";
     return false;
   }
   UniqueHandle processHandle(process.hProcess);
