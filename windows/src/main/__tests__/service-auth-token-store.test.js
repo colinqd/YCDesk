@@ -41,7 +41,7 @@ describe('DPAPI service auth token store', () => {
       })
 
       expect(token).toBe(tokenBytes.toString('utf8'))
-      expect(path.basename(invocation.command).toLowerCase()).toBe('powershell.exe')
+      expect(path.win32.basename(invocation.command).toLowerCase()).toBe('powershell.exe')
       expect(invocation.args.join(' ')).toContain('DataProtectionScope]::LocalMachine')
       expect(invocation.args.join(' ')).not.toContain(token)
       expect(invocation.options.input).toBe(encrypted.toString('base64'))
