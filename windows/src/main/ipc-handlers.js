@@ -48,6 +48,7 @@ const ipcFileTransfer = require('./ipc/ipc-file-transfer')
 const ipcAutoConnect = require('./ipc/ipc-auto-connect')
 const ipcAutoStart = require('./ipc/ipc-auto-start')
 const { isAuthorizedIpcSender } = require('./ipc-sender-authorization')
+const { isValidWatchdogStatus } = require('./watchdog-status-validation')
 
 let deviceId = null
 let logger = null
@@ -152,9 +153,9 @@ function init(deviceIdParam, loggerParam) {
     return { success: true }
   })
   ipcMain.on('watchdog-status-response', (event, status) => {
-    if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'either')) return
+    if (!isAuthorizedIpcSender(event, getMainWindow, getRemoteWindow, 'remote')) return
+    if (!isValidWatchdogStatus(status)) return
     try {
-      if (status && typeof status === 'object') {
         const cache = global.connectionHealthCache
         if (cache) {
           // OR 合并：任一窗口连接健康即视为健康
