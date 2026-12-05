@@ -198,7 +198,7 @@ UniqueHandle OpenRelativeFile(HANDLE directory, const std::wstring& leaf,
   return UniqueHandle(rawFile);
 }
 
-bool RenameWithinDirectory(HANDLE file, HANDLE directory, const std::wstring& newLeaf) {
+bool RenameWithinDirectory(HANDLE file, HANDLE directory, const std::wstring& newLeaf, NTSTATUS* nativeStatus = nullptr) {
   if (!IsSafeLeafName(newLeaf)) return false;
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
   if (!ntdll) return false;
@@ -223,6 +223,7 @@ bool RenameWithinDirectory(HANDLE file, HANDLE directory, const std::wstring& ne
       static_cast<FILE_INFORMATION_CLASS>(10);
   const NTSTATUS status = setInformation(file, &ioStatus, renameInfo,
       static_cast<ULONG>(infoSize), fileRenameInformation);
+  if (nativeStatus) *nativeStatus = status;
   if (!NT_SUCCESS(status)) {
     std::wcerr << L"NtSetInformationFile(FileRenameInformation) failed, NTSTATUS=0x"
                << std::hex << static_cast<unsigned long>(status) << std::dec << L"\n";
@@ -273,7 +274,9 @@ int RunCrashChild(const std::wstring& directoryPath, const std::wstring& stage) 
       !IsRegularNonReparseFile(temp.get())) return 44;
   if (stage == L"before-rename") ExitProcess(90);
   if (stage != L"after-rename") return 45;
-  if (!RenameWithinDirectory(temp.get(), directory.get(), L"crash-state.dat")) return 46;
+  NTSTATUS renameStatus = 0;
+  if (!RenameWithinDirectory(temp.get(), directory.get(), L"crash-state.dat", &renameStatus))
+    return static_cast<DWORD>(renameStatus);
   ExitProcess(91);
   return 46;
 }
@@ -301,7 +304,8 @@ bool RunCrashChildProcess(const std::wstring& directoryPath, const std::wstring&
       GetExitCodeProcess(process.hProcess, &exitCode) != FALSE;
   if (!gotExit || exitCode != expectedExitCode) {
     std::wcerr << L"Crash child stage " << stage << L" unexpected exit code "
-               << exitCode << L" (wait=" << wait << L")\n";
+               << exitCode << L" (0x" << std::hex << exitCode << std::dec
+               << L", wait=" << wait << L")\n";
     TerminateProcess(process.hProcess, 99);
     return false;
   }
