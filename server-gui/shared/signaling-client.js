@@ -18,7 +18,7 @@ class SignalingClient {
     this.onReconnecting = options.onReconnecting || null
     this.onError = options.onError || null
 
-    this.authToken = options.authToken || (typeof process !== 'undefined' ? process.env?.YC_DESK_AUTH_TOKEN : null) || null
+    this.authToken = options.authToken || null
 
     this.heartbeatTimer = null
     this.maxReconnectAttempts = options.maxReconnectAttempts || 10
