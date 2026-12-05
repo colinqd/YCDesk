@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import net from 'net'
 
-const PipeServer = require('../../../service/pipe-server')
-const pipeAuth = require('../../../service/pipe-auth')
+const PipeServer = require('../pipe-server')
+const pipeAuth = require('../pipe-auth')
 
 function waitForBytes(socket, length) {
   return new Promise((resolve, reject) => {
