@@ -78,11 +78,8 @@ class PipeServer {
    */
   stop() {
     this._stopped = true
-    for (const client of this._authorizedClients) {
-      try {
-        client.removeAllListeners()
-        client.destroy()
-      } catch (e) {}
+    for (const client of this._clients) {
+      try { client.destroy() } catch (e) {}
     }
     this._clients.clear()
     this._authorizedClients.clear()
@@ -309,7 +306,7 @@ class PipeServer {
     packet.writeUInt32BE(body.length, 10)
     body.copy(packet, 14)
 
-    for (const client of this._clients) {
+    for (const client of this._authorizedClients) {
       if (!client || client.destroyed || client.writable === false) continue
       try {
         client.write(packet)
