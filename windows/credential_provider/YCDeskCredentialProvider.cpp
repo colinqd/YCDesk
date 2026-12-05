@@ -10,6 +10,43 @@
 #include <wincrypt.h>
 
 
+static bool IsFreshUnlockFlag() {
+    const wchar_t* flagPath = L"C:\\ProgramData\\YCDesk\\unlock_ready.flag";
+    HANDLE hFlag = CreateFileW(flagPath, GENERIC_READ, FILE_SHARE_READ,
+        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (hFlag == INVALID_HANDLE_VALUE) return false;
+
+    char buffer[64] = {};
+    DWORD bytesRead = 0;
+    const bool readOk = ReadFile(hFlag, buffer, sizeof(buffer) - 1, &bytesRead, NULL) &&
+        bytesRead > 0 && bytesRead < sizeof(buffer) - 1;
+    CloseHandle(hFlag);
+    if (!readOk) {
+        DeleteFileW(flagPath);
+        return false;
+    }
+
+    char* end = NULL;
+    const __int64 flagTime = _strtoi64(buffer, &end, 10);
+    if (end == buffer || !end || *end != '\\0') {
+        DeleteFileW(flagPath);
+        return false;
+    }
+
+    FILETIME fileTime = {};
+    GetSystemTimeAsFileTime(&fileTime);
+    ULARGE_INTEGER now = {};
+    now.LowPart = fileTime.dwLowDateTime;
+    now.HighPart = fileTime.dwHighDateTime;
+    const __int64 nowMillis = (now.QuadPart / 10000ULL) - 11644473600000ULL;
+    const __int64 elapsed = nowMillis - flagTime;
+    if (elapsed < 0 || elapsed >= 60000) {
+        DeleteFileW(flagPath);
+        return false;
+    }
+    return true;
+}
+
 static bool ReadDpapiCredentialFile(PWSTR* ppszUsername, PWSTR* ppszPassword) {
     if (!ppszUsername || !ppszPassword) return false;
     *ppszUsername = NULL;
@@ -18,11 +55,14 @@ static bool ReadDpapiCredentialFile(PWSTR* ppszUsername, PWSTR* ppszPassword) {
     const wchar_t* credentialPath = L"C:\\ProgramData\\YCDesk\\unlock_creds.dat";
     HANDLE hFile = CreateFileW(
         credentialPath, GENERIC_READ | DELETE, 0, NULL, OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL, NULL);
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (hFile == INVALID_HANDLE_VALUE) return false;
 
+    BY_HANDLE_FILE_INFORMATION fileInfo = {};
+    const bool regularFile = GetFileInformationByHandle(hFile, &fileInfo) &&
+        !(fileInfo.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
     LARGE_INTEGER fileSize = {};
-    bool readOk = GetFileSizeEx(hFile, &fileSize) &&
+    bool readOk = regularFile && GetFileSizeEx(hFile, &fileSize) &&
         fileSize.QuadPart >= 32 && fileSize.QuadPart <= 64 * 1024;
     std::vector<BYTE> encrypted;
     if (readOk) {
@@ -1057,7 +1097,8 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
     // one-shot DPAPI-protected handoff file, and fail closed on every parse/decrypt error.
     PWSTR pszIpcUsername = NULL;
     PWSTR pszIpcPassword = NULL;
-    bool bGotIpcCredentials = ReadDpapiCredentialFile(&pszIpcUsername, &pszIpcPassword);
+    bool bGotIpcCredentials = IsFreshUnlockFlag() &&
+        ReadDpapiCredentialFile(&pszIpcUsername, &pszIpcPassword);
 
     if (bGotIpcCredentials) {
         LogToFile("GetSerialization: DPAPI-protected one-shot credential handoff accepted");
@@ -1067,6 +1108,7 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
         DeleteFileW(L"C:\\ProgramData\\YCDesk\\unlock_ready.flag");
     } else {
         DeleteFileW(L"C:\\ProgramData\\YCDesk\\unlock_ready.flag");
+        DeleteFileW(L"C:\\ProgramData\\YCDesk\\unlock_creds.dat");
         LogToFile("GetSerialization: no valid DPAPI-protected credential handoff; manual sign-in required");
     }
 
