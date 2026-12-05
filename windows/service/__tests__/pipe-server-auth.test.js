@@ -119,4 +119,60 @@ describe('YCDesk service control pipe authentication', () => {
     }
   })
 
+  it('enforces the authenticated-client cap when pending clients complete authentication', () => {
+    const authKey = Buffer.alloc(32, 0x6a)
+    const server = new PipeServer({ authKey, logger: { info() {}, warn() {}, error() {} } })
+
+    class FakeClient extends (require('events').EventEmitter) {
+      constructor() {
+        super()
+        this.destroyed = false
+        this.writable = true
+        this.writes = []
+      }
+
+      write(data) {
+        this.writes.push(Buffer.from(data))
+        return true
+      }
+
+      destroy() {
+        if (this.destroyed) return
+        this.destroyed = true
+        this.writable = false
+        this.emit('close')
+      }
+    }
+
+    const alreadyAuthorized = Array.from({ length: 7 }, () => new FakeClient())
+    const firstPending = new FakeClient()
+    const secondPending = new FakeClient()
+
+    try {
+      for (const client of alreadyAuthorized) server._authorizedClients.add(client)
+      server._handleClient(firstPending)
+      server._handleClient(secondPending)
+      expect(server._pendingAuthClients.size).toBe(2)
+
+      const authenticate = (client) => {
+        const challenge = client.writes[0]
+        const proof = pipeAuth.createProof(authKey, challenge.subarray(4))
+        client.emit('data', Buffer.concat([Buffer.from('YCAU'), proof]))
+        proof.fill(0)
+      }
+
+      authenticate(firstPending)
+      expect(server._authorizedClients.size).toBe(8)
+      expect(firstPending.destroyed).toBe(false)
+
+      authenticate(secondPending)
+      expect(secondPending.destroyed).toBe(true)
+      expect(server._authorizedClients.size).toBe(8)
+      expect(server._pendingAuthClients.size).toBe(0)
+    } finally {
+      server.stop()
+      authKey.fill(0)
+    }
+  })
+
 })
