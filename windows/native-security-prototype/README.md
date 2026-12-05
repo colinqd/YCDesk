@@ -29,6 +29,7 @@ The second isolated executable, `ycdesk-programdata-prototype.exe`, exercises a 
 
 - Creates a temporary test directory with a protected DACL for SYSTEM, Administrators, and the current test user.
 - Opens and validates the directory handle with `FILE_FLAG_OPEN_REPARSE_POINT`, checking directory type, owner, protected DACL, and exact ACE set.
+- Verifies that the DACL is present, protected, and not defaulted; requires exactly the expected SYSTEM, Administrators, and test-user ACEs with exact access masks and zero ACE inheritance flags. A negative fixture confirms that an otherwise matching DACL with `OI`/`CI` inheritance flags is rejected.
 - Opens child files relative to the already-validated directory handle through `NtCreateFile`, using a restricted single-component filename and `FILE_OPEN_REPARSE_POINT`.
 - Validates file attributes, owner, DACL, reparse status, and hard-link count on the opened handle.
 - Writes and flushes through the same handle, then atomically replaces a destination through `ntdll!NtSetInformationFile(FileRenameInformation)`, using the trusted directory handle as the rename root.
@@ -36,7 +37,7 @@ The second isolated executable, `ycdesk-programdata-prototype.exe`, exercises a 
 - Renames the trusted directory while keeping its handle open, creates a decoy at the old pathname, and verifies that a child created relative to the original handle appears in the renamed directory, not in the decoy.
 - Launches child processes that write and flush replacement content, then exit abruptly immediately before or immediately after the atomic rename. The parent verifies that the old complete value survives the pre-rename exit and the new complete value survives the post-rename exit.
 
-The current Windows CI run completed the ProgramData self-test successfully, including both abrupt process-termination assertions. Its logs contained no symbolic-link `SKIP` marker, so the symbolic-link case was exercised on that runner.
+Windows CI run `47496642415` completed the ProgramData self-test successfully, including the negative inherited-ACE fixture and both abrupt process-termination assertions. Its logs contained no symbolic-link `SKIP` marker, so the symbolic-link case was exercised on that runner.
 
 The process-termination test is not a power-loss, storage-controller-cache, kernel-crash, or filesystem-journal durability test.
 
