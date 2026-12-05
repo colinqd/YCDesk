@@ -21,3 +21,17 @@ The CI self-test runs server and client under the same Windows runner logon. It 
 A production LocalSystem broker must not derive the intended interactive SID from its own SYSTEM token. The service must resolve the active/authorized logon SID from a trusted session-management path (for example, a validated WTS session token), bind that SID to the service's authenticated session lifecycle, and pass it to the helper over an inherited, explicitly controlled handle with strict startup framing. That integration is intentionally not implemented here.
 
 No HMAC challenge-response, bounded stdio bridge, ProgramData file broker, installer integration, code signing, or fallback transition is included. Do not integrate this executable into production based solely on this prototype.
+
+
+## ProgramData handle-access prototype
+
+The second isolated executable, ycdesk-programdata-prototype.exe, exercises a separate file-access boundary:
+
+- creates a temporary test directory with a protected DACL for SYSTEM, Administrators, and the current test user;
+- opens and validates the directory handle with OPEN_REPARSE_POINT semantics, checking directory type, owner, and exact protected DACL;
+- opens child files relative to that already-validated directory handle through NtCreateFile, with a restricted single-component filename and FILE_OPEN_REPARSE_POINT;
+- validates file attributes, owner, DACL, and link count on the opened handle;
+- writes and flushes through the same handle, then atomically replaces a destination with SetFileInformationByHandle(FileRenameInfo), using the trusted directory handle as the rename root;
+- reads the replacement through that same open handle and detects a hard-link count greater than one.
+
+This remains a test harness using a temporary directory under the current Windows account. It does not yet exercise the actual %ProgramData%\YCDesk directory, service-account ownership, symlink/junction/mount-point races, concurrent directory replacement, crash injection, or all supported Windows builds. It is not integrated into the Node service and is not evidence that the existing Node pathname-based access is safe.
