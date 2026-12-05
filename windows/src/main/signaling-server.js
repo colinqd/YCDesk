@@ -1,4 +1,5 @@
 // socket.io-client 延迟加载，避免启动时加载大库
+const authTokenStore = require('../../service/auth-token-store')
 let _io = null
 function getIo() {
   if (!_io) {
@@ -13,7 +14,7 @@ class SignalingServer {
     this.isConnected = false;
     this.deviceId = null;
     this.logger = null;
-    this.authToken = process.env.YC_DESK_AUTH_TOKEN || null;
+    this.authToken = authTokenStore.loadAuthToken();
     this.callbacks = {
       onIncomingConnection: null,
       onConnectionResult: null,
@@ -23,10 +24,10 @@ class SignalingServer {
     };
   }
 
-  init(deviceId, logger, authToken = process.env.YC_DESK_AUTH_TOKEN) {
+  init(deviceId, logger, authToken) {
     this.deviceId = deviceId;
     this.logger = logger;
-    this.authToken = authToken || null;
+    this.authToken = authToken === undefined ? authTokenStore.loadAuthToken() : (authToken || null);
   }
 
   updateDeviceId(newDeviceId) {
@@ -49,7 +50,7 @@ class SignalingServer {
       return { success: false, error: '无效的信令服务器地址' };
     }
     if (!this.authToken || Buffer.byteLength(String(this.authToken), 'utf8') < 32) {
-      return { success: false, error: '未配置有效的 YC_DESK_AUTH_TOKEN（至少 32 字节）' };
+      return { success: false, error: '未配置有效的服务认证凭据（至少 32 字节）' };
     }
     if (this.socket && this.socket.connected) {
       this._log('info', '已经连接到信令服务器');
