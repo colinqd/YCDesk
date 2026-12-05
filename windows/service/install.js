@@ -7,6 +7,13 @@ const Service = require('node-windows').Service
 const path = require('path')
 const { execFileSync } = require('child_process')
 const serviceDataStore = require('./service-data-store')
+const serviceInstallSecurity = require('./service-install-security')
+
+serviceInstallSecurity.assertTrustedServiceAppDirectory(__dirname)
+const trustedNodeExe = serviceInstallSecurity.findTrustedNodeExe()
+if (!trustedNodeExe || path.resolve(process.execPath).toLowerCase() !== path.resolve(trustedNodeExe).toLowerCase()) {
+  throw new Error('Trusted machine-wide Node.js runtime is required')
+}
 
 const systemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
 const scPath = path.join(systemRoot, 'System32', 'sc.exe')
