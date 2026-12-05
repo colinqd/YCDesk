@@ -62,6 +62,8 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install root npm workspace
         run: npm ci --no-audit --no-fund
+      - name: Build and stage Windows Credential Provider
+        run: node windows/build-credential-provider.js
       - name: Run Windows unit tests
         run: npm run test --workspace=windows
       - name: Run Windows integration tests

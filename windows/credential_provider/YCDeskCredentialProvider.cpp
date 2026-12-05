@@ -1,12 +1,173 @@
 
 #include "YCDeskCredentialProvider.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 #include <string>
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0601
 #endif
 #include <wincred.h>
+#include <wincrypt.h>
+
+static void SecureFreeCredentialString(PWSTR value) {
+    if (!value) return;
+    const size_t charCount = wcslen(value) + 1;
+    SecureZeroMemory(value, charCount * sizeof(WCHAR));
+    CoTaskMemFree(value);
+}
+
+static bool MarkFileForDeletion(HANDLE hFile) {
+    if (hFile == INVALID_HANDLE_VALUE) return false;
+    FILE_DISPOSITION_INFO disposition = {};
+    disposition.DeleteFile = TRUE;
+    return SetFileInformationByHandle(
+        hFile, FileDispositionInfo, &disposition, sizeof(disposition)) != FALSE;
+}
+
+static bool IsFreshUnlockFlag() {
+    const wchar_t* flagPath = L"C:\\ProgramData\\YCDesk\\unlock_ready.flag";
+    HANDLE hFlag = CreateFileW(
+        flagPath, GENERIC_READ | DELETE, FILE_SHARE_READ,
+        NULL, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (hFlag == INVALID_HANDLE_VALUE) return false;
+
+    BY_HANDLE_FILE_INFORMATION fileInfo = {};
+    const bool regularFile = GetFileInformationByHandle(hFlag, &fileInfo) &&
+        !(fileInfo.dwFileAttributes &
+            (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
+
+    char buffer[64] = {};
+    DWORD bytesRead = 0;
+    const bool readOk = regularFile &&
+        ReadFile(hFlag, buffer, sizeof(buffer) - 1, &bytesRead, NULL) &&
+        bytesRead > 0 && bytesRead < sizeof(buffer) - 1;
+
+    bool fresh = false;
+    if (readOk) {
+        char* parseEnd = NULL;
+        const __int64 flagTime = _strtoi64(buffer, &parseEnd, 10);
+        if (parseEnd != buffer && parseEnd && *parseEnd == '\0') {
+            FILETIME fileTime = {};
+            GetSystemTimeAsFileTime(&fileTime);
+            ULARGE_INTEGER now = {};
+            now.LowPart = fileTime.dwLowDateTime;
+            now.HighPart = fileTime.dwHighDateTime;
+            const __int64 nowMillis =
+                (now.QuadPart / 10000ULL) - 11644473600000ULL;
+            const __int64 elapsed = nowMillis - flagTime;
+            fresh = elapsed >= 0 && elapsed < 60000;
+        }
+    }
+
+    // Consume the exact object opened and inspected. Never re-resolve the path
+    // for deletion, and fail closed if the one-shot marker cannot be removed.
+    const bool deleted = regularFile && MarkFileForDeletion(hFlag);
+    CloseHandle(hFlag);
+    return fresh && deleted;
+}
+
+static bool ReadDpapiCredentialFile(PWSTR* ppszUsername, PWSTR* ppszPassword) {
+    if (!ppszUsername || !ppszPassword) return false;
+    *ppszUsername = NULL;
+    *ppszPassword = NULL;
+
+    const wchar_t* credentialPath = L"C:\\ProgramData\\YCDesk\\unlock_creds.dat";
+    HANDLE hFile = CreateFileW(
+        credentialPath, GENERIC_READ | DELETE, 0, NULL, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (hFile == INVALID_HANDLE_VALUE) return false;
+
+    BY_HANDLE_FILE_INFORMATION fileInfo = {};
+    const bool regularFile = GetFileInformationByHandle(hFile, &fileInfo) &&
+        !(fileInfo.dwFileAttributes &
+            (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
+    LARGE_INTEGER fileSize = {};
+    bool readOk = regularFile && GetFileSizeEx(hFile, &fileSize) &&
+        fileSize.QuadPart >= 32 && fileSize.QuadPart <= 64 * 1024;
+
+    std::vector<BYTE> encrypted;
+    if (readOk) {
+        encrypted.resize(static_cast<size_t>(fileSize.QuadPart));
+        DWORD bytesRead = 0;
+        readOk = ReadFile(hFile, encrypted.data(),
+            static_cast<DWORD>(encrypted.size()), &bytesRead, NULL) &&
+            bytesRead == encrypted.size();
+    }
+
+    // Delete the same file object whose attributes and contents were checked.
+    const bool deleted = regularFile && MarkFileForDeletion(hFile);
+    CloseHandle(hFile);
+
+    if (!readOk || !deleted || encrypted.empty()) {
+        if (!encrypted.empty()) SecureZeroMemory(encrypted.data(), encrypted.size());
+        return false;
+    }
+
+    DATA_BLOB input = {};
+    input.cbData = static_cast<DWORD>(encrypted.size());
+    input.pbData = encrypted.data();
+    DATA_BLOB output = {};
+    BOOL decrypted = CryptUnprotectData(
+        &input, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &output);
+    SecureZeroMemory(encrypted.data(), encrypted.size());
+    encrypted.clear();
+
+    if (!decrypted || !output.pbData || output.cbData < 6 ||
+        output.cbData > 64 * 1024 || (output.cbData % sizeof(WCHAR)) != 0) {
+        if (output.pbData) {
+            SecureZeroMemory(output.pbData, output.cbData);
+            LocalFree(output.pbData);
+        }
+        return false;
+    }
+
+    WCHAR* payload = reinterpret_cast<WCHAR*>(output.pbData);
+    const size_t charCount = output.cbData / sizeof(WCHAR);
+    size_t separator = 0;
+    while (separator < charCount && payload[separator] != L'\0') separator++;
+
+    size_t passwordEnd = separator + 1;
+    while (passwordEnd < charCount && payload[passwordEnd] != L'\0') passwordEnd++;
+
+    const bool valid = separator > 0 &&
+        separator < charCount - 1 &&
+        passwordEnd == charCount - 1 &&
+        passwordEnd > separator + 1;
+
+    if (valid) {
+        const size_t usernameLength = separator;
+        const size_t passwordLength = passwordEnd - separator - 1;
+        *ppszUsername = static_cast<PWSTR>(
+            CoTaskMemAlloc((usernameLength + 1) * sizeof(WCHAR)));
+        *ppszPassword = static_cast<PWSTR>(
+            CoTaskMemAlloc((passwordLength + 1) * sizeof(WCHAR)));
+
+        if (*ppszUsername && *ppszPassword) {
+            CopyMemory(*ppszUsername, payload, usernameLength * sizeof(WCHAR));
+            (*ppszUsername)[usernameLength] = L'\0';
+            CopyMemory(*ppszPassword, payload + separator + 1,
+                passwordLength * sizeof(WCHAR));
+            (*ppszPassword)[passwordLength] = L'\0';
+        } else {
+            if (*ppszUsername) {
+                SecureZeroMemory(*ppszUsername, (usernameLength + 1) * sizeof(WCHAR));
+                CoTaskMemFree(*ppszUsername);
+            }
+            if (*ppszPassword) {
+                SecureZeroMemory(*ppszPassword, (passwordLength + 1) * sizeof(WCHAR));
+                CoTaskMemFree(*ppszPassword);
+            }
+            *ppszUsername = NULL;
+            *ppszPassword = NULL;
+        }
+    }
+
+    SecureZeroMemory(output.pbData, output.cbData);
+    LocalFree(output.pbData);
+    return *ppszUsername != NULL && *ppszPassword != NULL;
+}
 
 LONG g_cRefDll = 0;
 HMODULE g_hinst = NULL;
@@ -55,109 +216,6 @@ static void LogToFile(const char* format, ...) {
             tmInfo.tm_hour, tmInfo.tm_min, tmInfo.tm_sec, buffer);
         fclose(f);
     }
-}
-
-// ========== UnlockIpcClient Implementation ==========
-UnlockIpcClient::UnlockIpcClient() : _hPipe(INVALID_HANDLE_VALUE) {
-}
-
-UnlockIpcClient::~UnlockIpcClient() {
-    Disconnect();
-}
-
-bool UnlockIpcClient::Connect() {
-    if (_hPipe != INVALID_HANDLE_VALUE) {
-        return true;
-    }
-
-    _hPipe = CreateFileW(
-        L"\\\\.\\pipe\\YCDeskUnlock",
-        GENERIC_READ | GENERIC_WRITE,
-        0, NULL, OPEN_EXISTING, 0, NULL
-    );
-
-    if (_hPipe == INVALID_HANDLE_VALUE) {
-        DWORD dwError = GetLastError();
-        LogToFile("IPC Connect failed: %lu", dwError);
-        return false;
-    }
-
-    DWORD dwMode = PIPE_READMODE_MESSAGE;
-    if (!SetNamedPipeHandleState(_hPipe, &dwMode, NULL, NULL)) {
-        LogToFile("IPC SetNamedPipeHandleState failed: %lu", GetLastError());
-        CloseHandle(_hPipe);
-        _hPipe = INVALID_HANDLE_VALUE;
-        return false;
-    }
-
-    LogToFile("IPC Connected");
-    return true;
-}
-
-bool UnlockIpcClient::Disconnect() {
-    if (_hPipe != INVALID_HANDLE_VALUE) {
-        CloseHandle(_hPipe);
-        _hPipe = INVALID_HANDLE_VALUE;
-        LogToFile("IPC Disconnected");
-    }
-    return true;
-}
-
-bool UnlockIpcClient::RequestUnlock(_Outptr_result_z_ PWSTR* ppszUsername, _Outptr_result_z_ PWSTR* ppszPassword) {
-    *ppszUsername = NULL;
-    *ppszPassword = NULL;
-
-    if (_hPipe == INVALID_HANDLE_VALUE) {
-        LogToFile("IPC RequestUnlock: not connected");
-        return false;
-    }
-
-    const wchar_t* request = L"REQUEST_UNLOCK";
-    DWORD bytesWritten = 0;
-    if (!WriteFile(_hPipe, request, (DWORD)(wcslen(request) + 1) * sizeof(wchar_t), &bytesWritten, NULL)) {
-        LogToFile("IPC RequestUnlock: WriteFile failed: %lu", GetLastError());
-        return false;
-    }
-
-    wchar_t buffer[4096] = {};
-    DWORD bytesRead = 0;
-    if (!ReadFile(_hPipe, buffer, sizeof(buffer) - sizeof(wchar_t), &bytesRead, NULL)) {
-        LogToFile("IPC RequestUnlock: ReadFile failed: %lu", GetLastError());
-        return false;
-    }
-
-    if (bytesRead == 0 || buffer[0] == L'\0') {
-        LogToFile("IPC RequestUnlock: no credentials available");
-        return false;
-    }
-
-    size_t usernameLen = wcslen(buffer);
-    if (usernameLen == 0) {
-        LogToFile("IPC RequestUnlock: empty username");
-        return false;
-    }
-
-    const wchar_t* password = buffer + usernameLen + 1;
-    size_t passwordLen = wcslen(password);
-
-    *ppszUsername = (PWSTR)CoTaskMemAlloc((usernameLen + 1) * sizeof(wchar_t));
-    if (!*ppszUsername) {
-        LogToFile("IPC RequestUnlock: CoTaskMemAlloc failed for username");
-        return false;
-    }
-    CopyMemory(*ppszUsername, buffer, (usernameLen + 1) * sizeof(wchar_t));
-
-    *ppszPassword = (PWSTR)CoTaskMemAlloc((passwordLen + 1) * sizeof(wchar_t));
-    if (!*ppszPassword) {
-        CoTaskMemFree(*ppszUsername);
-        *ppszUsername = NULL;
-        LogToFile("IPC RequestUnlock: CoTaskMemAlloc failed for password");
-        return false;
-    }
-    CopyMemory(*ppszPassword, password, (passwordLen + 1) * sizeof(wchar_t));
-
-    LogToFile("IPC RequestUnlock: got credentials (username=%ls, password_len=%zu)", *ppszUsername, passwordLen);
-    return true;
 }
 
 // ========== YCDeskCredentialProvider ==========
@@ -1062,120 +1120,26 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
     // Soft disable: allow new attempts if controller sends fresh credentials
     if (_bAutoUnlockFailed) {
         LogToFile("GetSerialization: Auto-unlock temporarily disabled, waiting for new credentials");
-        // Allow continuation to try IPC again
+        // Allow continuation when a fresh one-shot DPAPI handoff arrives
     }
 
-    // First: Try IPC to get credentials from controller for auto-unlock
+    // The named-pipe credential channel is intentionally retired. Read only the
+    // one-shot DPAPI-protected handoff file, and fail closed on every parse/decrypt error.
     PWSTR pszIpcUsername = NULL;
     PWSTR pszIpcPassword = NULL;
-    bool bGotIpcCredentials = false;
+    bool bGotIpcCredentials = IsFreshUnlockFlag() &&
+        ReadDpapiCredentialFile(&pszIpcUsername, &pszIpcPassword);
 
-    LogToFile("GetSerialization: Try IPC connection (attempt %d)", _nEmptyPasswordCount + 1);
-
-    {
-        UnlockIpcClient ipcClient;
-        bool bConnected = ipcClient.Connect();
-        if (bConnected) {
-            bool bUnlockRequested = ipcClient.RequestUnlock(&pszIpcUsername, &pszIpcPassword);
-            ipcClient.Disconnect();
-
-            if (bUnlockRequested && pszIpcUsername && pszIpcPassword &&
-                wcslen(pszIpcUsername) > 0 && wcslen(pszIpcPassword) > 0) {
-                LogToFile("GetSerialization: Success! IPC gave username=%ls", pszIpcUsername);
-                bGotIpcCredentials = true;
-                _bHasAttemptedAutoUnlock = true;
-                _nEmptyPasswordCount = 0;  // Reset counter
-                _bAutoUnlockFailed = false;  // Clear failure flag for new attempt
-                
-                // Clear the unlock flag file so we don't auto-login on next lock screen
-                DeleteFileW(L"C:\\ProgramData\\YCDesk\\unlock_ready.flag");
-                LogToFile("GetSerialization: Cleared unlock flag file");
-            } else {
-                LogToFile("GetSerialization: IPC gave no credentials or empty password");
-                
-                // Track empty password attempts
-                _nEmptyPasswordCount++;
-                _bAutoUnlockFailed = (_nEmptyPasswordCount >= MAX_EMPTY_PASSWORD_ATTEMPTS);
-                
-                if (pszIpcUsername) CoTaskMemFree(pszIpcUsername);
-                if (pszIpcPassword) CoTaskMemFree(pszIpcPassword);
-                pszIpcUsername = NULL;
-                pszIpcPassword = NULL;
-            }
-        } else {
-            LogToFile("GetSerialization: IPC connection failed - no controller available");
-        }
-    }
-
-    // Fallback: If IPC didn't give us credentials, try reading from file
-    if (!bGotIpcCredentials) {
-        LogToFile("GetSerialization: Trying fallback - read credentials from file");
-        HANDLE hCredFile = CreateFileW(
-            L"C:\\ProgramData\\YCDesk\\unlock_creds.dat",
-            GENERIC_READ,
-            FILE_SHARE_READ,
-            NULL,
-            OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL,
-            NULL);
-
-        if (hCredFile != INVALID_HANDLE_VALUE) {
-            BYTE fileBuf[1024] = {0};
-            DWORD bytesRead = 0;
-            if (ReadFile(hCredFile, fileBuf, sizeof(fileBuf) - 2, &bytesRead, NULL) && bytesRead > 0) {
-                // File format: username\0password in UTF-16LE
-                WCHAR* wbuf = (WCHAR*)fileBuf;
-                DWORD wlen = bytesRead / sizeof(WCHAR);
-                
-                // Find first null (separator between username and password)
-                DWORD nullPos = 0;
-                while (nullPos < wlen && wbuf[nullPos] != L'\0') nullPos++;
-                
-                if (nullPos > 0 && nullPos < wlen - 1) {
-                    DWORD userLen = nullPos;
-                    pszIpcUsername = (PWSTR)CoTaskMemAlloc((userLen + 1) * sizeof(WCHAR));
-                    if (pszIpcUsername) {
-                        wcsncpy_s(pszIpcUsername, userLen + 1, wbuf, userLen);
-                        pszIpcUsername[userLen] = L'\0';
-                    }
-                    
-                    DWORD passStart = nullPos + 1;
-                    DWORD passLen = wlen - passStart;
-                    if (wbuf[passLen + passStart - 1] == L'\0') passLen--; // strip trailing null
-                    
-                    pszIpcPassword = (PWSTR)CoTaskMemAlloc((passLen + 1) * sizeof(WCHAR));
-                    if (pszIpcPassword) {
-                        wcsncpy_s(pszIpcPassword, passLen + 1, wbuf + passStart, passLen);
-                        pszIpcPassword[passLen] = L'\0';
-                    }
-                    
-                    if (pszIpcUsername && pszIpcPassword && 
-                        wcslen(pszIpcUsername) > 0 && wcslen(pszIpcPassword) > 0) {
-                        LogToFile("GetSerialization: File fallback SUCCESS! user=%ls", pszIpcUsername);
-                        bGotIpcCredentials = true;
-                        _bHasAttemptedAutoUnlock = true;
-                        _nEmptyPasswordCount = 0;
-                        _bAutoUnlockFailed = false;
-                        DeleteFileW(L"C:\\ProgramData\\YCDesk\\unlock_ready.flag");
-                        LogToFile("GetSerialization: Cleared unlock flag file");
-                    } else {
-                        LogToFile("GetSerialization: File fallback - empty credentials");
-                        if (pszIpcUsername) { CoTaskMemFree(pszIpcUsername); pszIpcUsername = NULL; }
-                        if (pszIpcPassword) { CoTaskMemFree(pszIpcPassword); pszIpcPassword = NULL; }
-                    }
-                } else {
-                    LogToFile("GetSerialization: File fallback - invalid format");
-                }
-            } else {
-                LogToFile("GetSerialization: File fallback - read failed: %lu", GetLastError());
-            }
-            CloseHandle(hCredFile);
-            
-            // Delete the credential file immediately after reading (security)
-            DeleteFileW(L"C:\\ProgramData\\YCDesk\\unlock_creds.dat");
-        } else {
-            LogToFile("GetSerialization: No credential file available (%lu)", GetLastError());
-        }
+    if (bGotIpcCredentials) {
+        LogToFile("GetSerialization: DPAPI-protected one-shot credential handoff accepted");
+        _bHasAttemptedAutoUnlock = true;
+        _nEmptyPasswordCount = 0;
+        _bAutoUnlockFailed = false;
+        // The one-shot marker was already consumed through its verified handle.
+    } else {
+        // Do not delete either path here: failed validation must not re-resolve
+        // an attacker-replaceable path after the original handle was closed.
+        LogToFile("GetSerialization: no valid DPAPI-protected credential handoff; manual sign-in required");
     }
 
     // Second: Use either IPC credentials or manual input
@@ -1185,7 +1149,7 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
     if (bGotIpcCredentials) {
         pszUsername = pszIpcUsername;
         pszPassword = pszIpcPassword;
-        LogToFile("GetSerialization: Using IPC credentials for auto-unlock");
+        LogToFile("GetSerialization: Using DPAPI-protected credentials for auto-unlock");
     } else {
         // CRITICAL FIX: When no credentials are available, we MUST return S_OK
         // WITHOUT setting *pcpgsr to anything. This prevents the login loop!
@@ -1212,14 +1176,14 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
         _nEmptyPasswordCount++;
         _bAutoUnlockFailed = true;
         
-        if (pszUsername) CoTaskMemFree(pszUsername);
-        if (pszPassword) CoTaskMemFree(pszPassword);
+        SecureFreeCredentialString(pszUsername);
+        SecureFreeCredentialString(pszPassword);
         
         return S_OK;
     }
 
     // Now we have credentials! Package them up
-    LogToFile("GetSerialization: Now packaging credentials for user %ls", pszUsername);
+    LogToFile("GetSerialization: Packaging DPAPI-protected handoff credentials");
 
     // First determine domain and username
     PWSTR pszDomain = NULL;
@@ -1260,9 +1224,12 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
     HRESULT hrAuthPackage = RetrieveNegotiateAuthPackage(&authPackage);
     if (FAILED(hrAuthPackage)) {
         LogToFile("GetSerialization: Failed to get auth package, hr=0x%08X", hrAuthPackage);
-        // Cannot use a default - must fail here
+        // Cannot use a default - must fail here. Erase the one-shot plaintext
+        // credentials before returning so this failure path does not retain them.
         _bAutoUnlockFailed = true;
         _nEmptyPasswordCount = MAX_EMPTY_PASSWORD_ATTEMPTS;
+        SecureFreeCredentialString(pszUsername);
+        SecureFreeCredentialString(pszPassword);
         return S_OK;
     }
 
@@ -1299,7 +1266,12 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
         // Cleanup the KERB buffers
         if (kiul.Logon.LogonDomainName.Buffer) CoTaskMemFree(kiul.Logon.LogonDomainName.Buffer);
         if (kiul.Logon.UserName.Buffer) CoTaskMemFree(kiul.Logon.UserName.Buffer);
-        if (kiul.Logon.Password.Buffer) CoTaskMemFree(kiul.Logon.Password.Buffer);
+        if (kiul.Logon.Password.Buffer) {
+            if (kiul.Logon.Password.MaximumLength > 0) {
+                SecureZeroMemory(kiul.Logon.Password.Buffer, kiul.Logon.Password.MaximumLength);
+            }
+            CoTaskMemFree(kiul.Logon.Password.Buffer);
+        }
     } else {
         LogToFile("GetSerialization: Failed to init kerb, hr=0x%08X", hrKerb);
         _bAutoUnlockFailed = true;
@@ -1307,8 +1279,8 @@ IFACEMETHODIMP YCDeskCredential::GetSerialization(
 
     if (pszDomain) CoTaskMemFree(pszDomain);
     if (pszUser) CoTaskMemFree(pszUser);
-    if (pszUsername) CoTaskMemFree(pszUsername);
-    if (pszPassword) CoTaskMemFree(pszPassword);
+    SecureFreeCredentialString(pszUsername);
+    SecureFreeCredentialString(pszPassword);
 
     return S_OK;
 }

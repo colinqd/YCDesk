@@ -1,170 +1,69 @@
-# YCDesk Credential Provider 完整安装指南
+# YCDesk Credential Provider 安装与验证指南
 
-## 问题诊断
+## 安全要求
 
-你遇到的安装失败是因为 **Credential Provider 的 DLL 文件还没有编译**。
+- 必须从当前 YCDesk 仓库源码构建 Credential Provider DLL。
+- **禁止复制 RemoteDesk 或其他项目的 DLL，也禁止使用旧版预编译 DLL。** 当前凭据交接格式使用 Windows DPAPI machine-scope 加密，DLL 必须包含匹配的 `CryptUnprotectData` 解密实现。
+- 自动解锁只接受 DPAPI 保护的凭据文件。解密失败、文件格式无效或 ACL 设置失败时，必须拒绝自动解锁并回到手动登录；不得回退读取旧版明文文件。
 
----
+## 前置条件
 
-## 方法一：使用 RemoteDesk 已编译的 DLL（推荐，最快）
+- Windows 10/11 x64
+- Visual Studio 2022（Desktop development with C++ 工作负载）
+- CMake 3.15 或更高版本
+- Node.js 22（用于 YCDesk 应用构建）
 
-如果你已经有 RemoteDesk 项目，可以直接复制其已编译的 DLL：
+## 从源码构建
 
-### 步骤
+在仓库根目录执行：
 
-1. 检查 RemoteDesk 的 build 目录：
-   ```
-   D:\MyProg\RemoteDesk\build-tests\apps\credential_provider\Release\
-   ```
+```powershell
+npm ci
+npm run build:portable --workspace=windows
+```
 
-2. 如果找到 `RemoteDeskCredentialProvider.dll`，将其复制到：
-   ```
-   d:\MyProg\YCDesk\windows\credential_provider\build\Release\
-   ```
+Windows workspace 的 `prebuild` 会自动：
+1. 同步 shared 模块与依赖；
+2. 使用 CMake 编译 `windows/credential_provider`；
+3. 将新生成的 `YCDeskCredentialProvider.dll` 放入 `windows/bin`；
+4. 再由 electron-builder 将该 DLL 放入安装包资源目录。
 
-3. 重命名为 `YCDeskCredentialProvider.dll`
+如需单独编译并验证 C++ 项目：
 
-4. 然后继续"安装 Credential Provider"部分
+```powershell
+cmake -S windows/credential_provider -B windows/credential_provider/build -A x64
+cmake --build windows/credential_provider/build --config Release --parallel
+```
 
----
+如果 C++ 构建失败，停止打包；不得跳过原生 DLL 构建或沿用旧 DLL。
 
-## 方法二：完整编译 Credential Provider
+## 安装
 
-### 前置要求
+使用 YCDesk 安装包进行每机安装。安装程序会注册 Credential Provider DLL。完成安装后重启 Windows，使 LogonUI 加载新的 Provider。
 
-你需要安装以下工具：
+## 凭据交接机制
 
-#### 1. Visual Studio 2019 或 2022
-- 下载地址：https://visualstudio.microsoft.com/
-- 安装时选择：**"使用 C++ 的桌面开发"** 工作负载
-- 确保安装了：**VC++ 2019 或 2022 v143 C++ x64/x86 生成工具**
+1. Electron 主进程将用户名和密码组合为 UTF-16LE payload。
+2. PowerShell/.NET 调用 `ProtectedData.Protect(..., DataProtectionScope.LocalMachine)` 加密 payload。
+3. 仅 DPAPI 密文写入 `C:\\ProgramData\\YCDesk\\unlock_creds.dat`。
+4. 目录 DACL 仅授予当前交互用户、SYSTEM 和本机 Administrators。
+5. Credential Provider 使用 `CryptUnprotectData` 解密一次性文件，校验用户名、密码和终止符结构。
+6. 文件在读取后立即删除；加密缓冲区、解密缓冲区和临时明文缓冲区尽可能清零。
+7. 任何失败均 fail closed，转为手动登录。
 
-#### 2. CMake（已安装）
-- 你已经有了，版本 4.3.1
+DPAPI 使用 machine scope 是因为 Credential Provider 在 Windows 登录安全上下文中运行，可能与创建密文的交互用户不是同一登录上下文。访问控制仍由 ProgramData 目录 DACL 限制；machine-scope DPAPI 本身不代替文件 ACL。
 
-### 编译步骤
+## 验证清单
 
-#### 方式 A：使用 Visual Studio 开发者命令提示符（推荐）
+- [ ] Windows CI 的 Credential Provider CMake 编译通过。
+- [ ] Windows 单元测试和集成测试通过。
+- [ ] 安装包内包含本次构建的 DLL，且版本与 JS 加密实现一致。
+- [ ] 在真实 Windows 安装环境验证 ProgramData DACL。
+- [ ] 使用真实账户验证 DPAPI 加密和 SYSTEM/LogonUI 解密。
+- [ ] 验证错误密文、截断文件、旧版明文文件均不会触发自动登录。
+- [ ] 验证一次性凭据文件在成功和失败路径均被清理。
+- [ ] 验证 DPAPI 或 ACL 失败时手动登录仍可使用。
 
-1. 打开 **"Developer Command Prompt for VS 2022"**（或 2019）
-   - 在开始菜单搜索 "Developer Command Prompt"
+## 生产部署限制
 
-2. 进入目录：
-   ```cmd
-   cd d:\MyProg\YCDesk\windows\credential_provider
-   ```
-
-3. 创建 build 目录：
-   ```cmd
-   if not exist build mkdir build
-   cd build
-   ```
-
-4. 配置 CMake：
-   ```cmd
-   cmake -G "Visual Studio 17 2022" -A x64 ..
-   # 或者，如果你用的是 VS 2019
-   cmake -G "Visual Studio 16 2019" -A x64 ..
-   ```
-
-5. 编译：
-   ```cmd
-   cmake --build . --config Release
-   ```
-
-6. 编译成功后，DLL 文件应该在：
-   ```
-   build\Release\YCDeskCredentialProvider.dll
-   ```
-
-#### 方式 B：使用 PowerShell 脚本
-
-1. 在 PowerShell 中执行：
-   ```powershell
-   cd d:\MyProg\YCDesk\windows\credential_provider
-   .\build.ps1 -Clean
-   ```
-
-2. 如果脚本找不到 PowerShell，可以直接运行 CMake 命令（见方式 A）
-
----
-
-## 安装 Credential Provider
-
-有两种安装方式：
-
-### 方式一：在 YCDesk 设置页面安装
-
-1. 编译完成后，确保 DLL 在：
-   ```
-   d:\MyProg\YCDesk\windows\credential_provider\build\Release\YCDeskCredentialProvider.dll
-   ```
-
-2. 打开 YCDesk → 进入设置页面
-
-3. 点击 "刷新状态" 检查
-
-4. 点击 "安装" 按钮 → 会弹出 UAC 提示 → 选择 "是"
-
-5. 重启电脑
-
-### 方式二：使用安装脚本
-
-1. 编译完成后，以管理员身份打开 PowerShell
-
-2. 执行：
-   ```powershell
-   cd d:\MyProg\YCDesk\windows\credential_provider
-   .\install.ps1
-   ```
-
-3. 重启电脑
-
----
-
-## 验证安装
-
-1. 重启电脑后，打开 YCDesk → 设置页面
-
-2. 点击 "刷新状态"
-
-3. 应该显示为 "✅ 已安装"
-
-4. 测试远程解锁：
-   - 保存解锁密码
-   - 锁定屏幕（Win+L）
-   - 从其他设备远程解锁
-
----
-
-## 常见问题
-
-### Q: 编译时找不到 Visual Studio？
-
-A: 确保你安装了 Visual Studio 2019 或 2022 的 **"使用 C++ 的桌面开发"** 工作负载。
-
-### Q: UAC 提示被拒绝？
-
-A: 确保你以管理员身份运行，或者在 UAC 提示时选择"是"。
-
-### Q: 安装后还是显示未安装？
-
-A: 确保你已经重启电脑！Credential Provider 必须重启才能生效。
-
-### Q: 想卸载 Credential Provider？
-
-A: 有两种方式：
-- 在 YCDesk 设置页面点击 "卸载" 按钮
-- 以管理员身份运行 `.\uninstall.ps1` 脚本
-
----
-
-## 快速测试（无需等待完整安装）
-
-如果你想先测试远程解锁功能，可以先使用现有的 robotjs 方式：
-
-1. 在 YCDesk 设置页面设置解锁密码
-2. 锁定屏幕
-3. 从其他设备远程解锁
-
-这种方式虽然不像 Credential Provider 那样高效，但可以先测试功能是否正常。
+GitHub CI 的 C++ 编译只能证明源码可编译，不能替代真实 Windows 安装验证。完成上述安装环境测试前，不得将 Credential Provider 自动解锁标记为生产就绪。

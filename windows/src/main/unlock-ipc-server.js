@@ -1,8 +1,88 @@
 const path = require('path')
 const fs = require('fs')
 const { createLogger } = require('./logger')
+const { execFileSync } = require('child_process')
 
 const logger = createLogger()
+
+const windowsSystemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
+const windowsPowerShellPath = path.join(windowsSystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+const windowsWhoamiPath = path.join(windowsSystemRoot, 'System32', 'whoami.exe')
+const windowsIcaclsPath = path.join(windowsSystemRoot, 'System32', 'icacls.exe')
+
+function applyCredentialDirectoryAcl(directoryPath, currentUserSid, runExecFileSync = execFileSync) {
+  if (typeof directoryPath !== 'string' || !directoryPath ||
+      typeof currentUserSid !== 'string' || !/^S-1-5-[0-9-]+$/.test(currentUserSid)) {
+    throw new Error('credential_directory_acl_identity_invalid');
+  }
+
+  const runIcacls = (args) => {
+    try {
+      runExecFileSync(windowsIcaclsPath, [directoryPath, ...args], {
+        encoding: 'utf8',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer: 64 * 1024
+      });
+    } catch (error) {
+      const detail = Buffer.isBuffer(error.stderr)
+        ? error.stderr.toString('utf8')
+        : String(error.stderr || error.message || '');
+      throw new Error(`credential_directory_acl_apply_failed: ${detail.slice(0, 1200)}`);
+    }
+  };
+
+  // Reset first to remove all pre-existing explicit ACEs, then remove inherited
+  // ACEs. Only after both steps succeed do we grant the exact three-principal ACL.
+  runIcacls(['/reset']);
+  runIcacls(['/inheritance:r']);
+  runIcacls(['/grant:r',
+    `*${currentUserSid}:(OI)(CI)F`,
+    '*S-1-5-18:(OI)(CI)F',
+    '*S-1-5-32-544:(OI)(CI)F'
+  ]);
+  runIcacls(['/verify']);
+}
+
+function protectCredentialBuffer(plainBuffer, runExecFileSync = execFileSync) {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "Add-Type -AssemblyName System.Security",
+    "$memory = New-Object System.IO.MemoryStream",
+    "[Console]::OpenStandardInput().CopyTo($memory)",
+    "$plain = $memory.ToArray()",
+    "try {",
+    "  $protected = [System.Security.Cryptography.ProtectedData]::Protect($plain, $null, [System.Security.Cryptography.DataProtectionScope]::LocalMachine)",
+    "  [Console]::Out.Write([Convert]::ToBase64String($protected))",
+    "} finally {",
+    "  [Array]::Clear($plain, 0, $plain.Length)",
+    "  $buffer = $memory.GetBuffer()",
+    "  [Array]::Clear($buffer, 0, $buffer.Length)",
+    "  $memory.Dispose()",
+    "}"
+  ].join("\n");
+
+  const encoded = runExecFileSync(windowsPowerShellPath, [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script
+  ], {
+    input: plainBuffer,
+    encoding: 'utf8',
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    maxBuffer: 128 * 1024
+  }).trim();
+
+  if (!encoded || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
+    throw new Error('dpapi_protection_failed');
+  }
+
+  const protectedBuffer = Buffer.from(encoded, 'base64');
+  if (protectedBuffer.length < 32 || protectedBuffer.length > 64 * 1024) {
+    protectedBuffer.fill(0);
+    throw new Error('dpapi_output_invalid');
+  }
+  return protectedBuffer;
+}
 
 class UnlockIpcServer {
   constructor() {
@@ -49,7 +129,8 @@ class UnlockIpcServer {
     const credTmpFile = path.join(flagDir, `unlock_creds.${process.pid}.${Date.now()}.tmp`)
     const usernameBuffer = Buffer.from(username, 'utf16le')
     const passwordBuffer = Buffer.from(password, 'utf16le')
-    const credBuffer = Buffer.concat([usernameBuffer, Buffer.from([0, 0]), passwordBuffer])
+    const credBuffer = Buffer.concat([usernameBuffer, Buffer.from([0, 0]), passwordBuffer, Buffer.from([0, 0])])
+    let protectedBuffer = null
 
     try {
       if (process.platform !== 'win32') {
@@ -58,25 +139,22 @@ class UnlockIpcServer {
       }
 
       fs.mkdirSync(flagDir, { recursive: true })
+      const flagDirStats = fs.lstatSync(flagDir)
+      if (!flagDirStats.isDirectory() || flagDirStats.isSymbolicLink()) {
+        throw new Error('credential_directory_not_a_real_directory')
+      }
 
       // Grant access only to the current interactive user, SYSTEM (Credential Provider),
       // and local Administrators. Any ACL failure aborts before a password is written.
-      const whoami = require('child_process').execFileSync(
-        'whoami', ['/user', '/fo', 'csv', '/nh'],
+      const whoami = execFileSync(
+        windowsWhoamiPath, ['/user', '/fo', 'csv', '/nh'],
         { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
       )
       const sidMatch = whoami.match(/"(S-1-5-[0-9-]+)"/)
       if (!sidMatch) throw new Error('current_user_sid_unavailable')
       const currentUserSid = sidMatch[1]
 
-      require('child_process').execFileSync('icacls', [
-        flagDir,
-        '/inheritance:r',
-        '/grant:r',
-        `*${currentUserSid}:(OI)(CI)F`,
-        '*S-1-5-18:(OI)(CI)F',
-        '*S-1-5-32-544:(OI)(CI)F'
-      ], { stdio: 'ignore', windowsHide: true })
+      applyCredentialDirectoryAcl(flagDir, currentUserSid)
 
       // Remove orphaned temporary credential files from interrupted older handoffs.
       for (const entry of fs.readdirSync(flagDir)) {
@@ -89,9 +167,14 @@ class UnlockIpcServer {
         fs.unlinkSync(staleFile)
       }
 
-      // Create the temporary file inside the protected directory so it inherits
-      // the verified DACL. Do not continue if file creation or ACL setup fails.
-      fs.writeFileSync(credTmpFile, credBuffer, { flag: 'wx', mode: 0o600 })
+      // Protect the UTF-16LE payload with machine-scope DPAPI before it reaches disk.
+      // The Credential Provider runs in the Windows logon context and can decrypt
+      // machine-scope data; the directory DACL remains the access-control boundary.
+      protectedBuffer = protectCredentialBuffer(credBuffer)
+
+      // Create the temporary encrypted file inside the protected directory so it
+      // inherits the verified DACL. Never persist the plaintext payload.
+      fs.writeFileSync(credTmpFile, protectedBuffer, { flag: 'wx', mode: 0o600 })
       if (fs.existsSync(credFile)) fs.unlinkSync(credFile)
       fs.renameSync(credTmpFile, credFile)
       if (fs.existsSync(flagFile)) fs.unlinkSync(flagFile)
@@ -108,6 +191,7 @@ class UnlockIpcServer {
       usernameBuffer.fill(0)
       passwordBuffer.fill(0)
       credBuffer.fill(0)
+      if (protectedBuffer) protectedBuffer.fill(0)
     }
   }
 
@@ -132,4 +216,8 @@ class UnlockIpcServer {
   }
 }
 
-module.exports = new UnlockIpcServer()
+const unlockIpcServer = new UnlockIpcServer()
+unlockIpcServer.protectCredentialBuffer = protectCredentialBuffer
+unlockIpcServer.applyCredentialDirectoryAcl = applyCredentialDirectoryAcl
+
+module.exports = unlockIpcServer
