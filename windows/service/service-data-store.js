@@ -137,7 +137,9 @@ function writeTextAtomic(name, value) {
     fs.fsyncSync(fd)
     fs.closeSync(fd)
     fd = null
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
+    // Replace the destination in one rename operation. Never unlink first:
+    // a delete-then-rename sequence exposes a missing-file window and can
+    // leave privileged readers observing an incomplete update.
     fs.renameSync(tempPath, filePath)
     return true
   } catch (error) {
