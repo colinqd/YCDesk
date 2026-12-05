@@ -103,7 +103,7 @@ class CredentialsManager {
       try {
         encryptedPassword = safeStorage.encryptString(password).toString('base64')
         logger.info('[CredentialsManager] 密码加密成功')
-      } catch (encryptError) {
+      } catch {
         logger.error('[CredentialsManager] 密码加密失败')
         return { success: false, message: '密码加密失败' }
       }
@@ -130,14 +130,14 @@ class CredentialsManager {
           try { if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile) } catch (_) {}
         }
         logger.info('[CredentialsManager] 凭据文件写入成功')
-      } catch (writeError) {
+      } catch {
         logger.error('[CredentialsManager] 凭据文件写入失败')
         return { success: false, message: '凭据文件写入失败' }
       }
 
       logger.info('[CredentialsManager] 密码保存成功')
       return { success: true, message: '密码保存成功' }
-    } catch (error) {
+    } catch {
       logger.error('[CredentialsManager] 保存解锁密码失败')
       return { success: false, message: '保存密码失败' }
     }
@@ -168,7 +168,7 @@ class CredentialsManager {
         try {
           const encryptedBuffer = Buffer.from(credentials.encryptedPassword, 'base64')
           password = safeStorage.decryptString(encryptedBuffer)
-        } catch (decryptError) {
+        } catch {
           logger.error('[CredentialsManager] 密码解密失败')
           try {
             fs.unlinkSync(credentialsFile)
@@ -192,7 +192,7 @@ class CredentialsManager {
       }
 
       return { success: true, password }
-    } catch (error) {
+    } catch {
       logger.error('[CredentialsManager] 获取解锁密码失败')
       try {
         fs.unlinkSync(this.getCredentialsFile())
@@ -215,7 +215,7 @@ class CredentialsManager {
         fs.unlinkSync(credentialsFile)
       }
       return { success: true, message: '密码已清除' }
-    } catch (error) {
+    } catch {
       logger.error('[CredentialsManager] 清除解锁密码失败')
       return { success: false, message: '清除密码失败' }
     }
