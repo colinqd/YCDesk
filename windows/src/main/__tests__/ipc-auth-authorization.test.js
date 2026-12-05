@@ -1,15 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const state = vi.hoisted(() => ({ handlers: new Map() }))
-vi.mock('electron', () => ({
-  ipcMain: {
-    handle: (channel, handler) => state.handlers.set(channel, handler),
-    on: vi.fn()
-  }
-}))
+const handlers = new Map()
+const createIpcMain = () => ({
+  handle: (channel, handler) => handlers.set(channel, handler)
+})
 
 describe('Windows auth IPC authorization', () => {
-  beforeEach(() => state.handlers.clear())
+  beforeEach(() => handlers.clear())
 
   it('rejects non-main-window senders before accessing authentication state', async () => {
     const authManager = {
@@ -24,11 +21,8 @@ describe('Windows auth IPC authorization', () => {
     const webContents = { mainFrame }
     const mainWindow = { webContents, isDestroyed: () => false }
 
-    require('../ipc/ipc-auth').register((handler) => handler, authManager, () => mainWindow)
-    const result = await state.handlers.get('has-connection-password')({
-      sender: {},
-      senderFrame: {}
-    })
+    require('../ipc/ipc-auth').register((handler) => handler, authManager, () => mainWindow, createIpcMain())
+    const result = await handlers.get('has-connection-password')({ sender: {}, senderFrame: {} })
 
     expect(result).toEqual({ success: false, error: 'UNAUTHORIZED_IPC_SENDER' })
     expect(authManager.hasPassword).not.toHaveBeenCalled()
@@ -47,11 +41,8 @@ describe('Windows auth IPC authorization', () => {
     const webContents = { mainFrame }
     const mainWindow = { webContents, isDestroyed: () => false }
 
-    require('../ipc/ipc-auth').register((handler) => handler, authManager, () => mainWindow)
-    const result = await state.handlers.get('has-connection-password')({
-      sender: webContents,
-      senderFrame: mainFrame
-    })
+    require('../ipc/ipc-auth').register((handler) => handler, authManager, () => mainWindow, createIpcMain())
+    const result = await handlers.get('has-connection-password')({ sender: webContents, senderFrame: mainFrame })
 
     expect(result).toBe(true)
     expect(authManager.hasPassword).toHaveBeenCalledTimes(1)
@@ -59,7 +50,7 @@ describe('Windows auth IPC authorization', () => {
 })
 
 describe('Windows auto-unlock IPC authorization', () => {
-  beforeEach(() => state.handlers.clear())
+  beforeEach(() => handlers.clear())
 
   it('rejects non-main-window senders before reading or writing saved credentials', async () => {
     const credentialsManager = {
@@ -75,13 +66,11 @@ describe('Windows auto-unlock IPC authorization', () => {
       (handler) => handler,
       credentialsManager,
       null,
-      () => mainWindow
+      () => mainWindow,
+      createIpcMain()
     )
 
-    const result = await state.handlers.get('auto-unlock-get-status')({
-      sender: {},
-      senderFrame: {}
-    })
+    const result = await handlers.get('auto-unlock-get-status')({ sender: {}, senderFrame: {} })
 
     expect(result).toEqual({ success: false, error: 'UNAUTHORIZED_IPC_SENDER' })
     expect(credentialsManager.getUnlockPassword).not.toHaveBeenCalled()
