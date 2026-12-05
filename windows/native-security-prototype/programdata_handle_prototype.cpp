@@ -589,7 +589,7 @@ int RunSelfTest() {
     if (result == 0) {
       const std::wstring junctionTarget = std::wstring(tempPath) + L"YCDesk-Handle-Prototype-Junction-Target-" +
           std::to_wstring(GetCurrentProcessId());
-      const std::wstring junctionPath = directoryPath + L"\junction-probe";
+      const std::wstring junctionPath = directoryPath + L"\\junction-probe";
       if (!CreateDirectoryW(junctionTarget.c_str(), nullptr)) {
         std::wcerr << ErrorText(L"CreateDirectoryW(junction target)") << L"\n";
         result = 34;
