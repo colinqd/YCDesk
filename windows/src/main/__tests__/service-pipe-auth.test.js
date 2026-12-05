@@ -3,7 +3,7 @@ const pipeAuth = require('../../../service/pipe-auth')
 
 describe('YCDesk service pipe HMAC authentication', () => {
   it('accepts a valid challenge proof for the provisioned token', () => {
-    const token = 'ycdesk-service-pipe-test-token-0123456789abcdef'
+    const token = Buffer.alloc(32, 0x3a)
     const nonce = Buffer.alloc(pipeAuth.NONCE_BYTES, 0x5a)
     const proof = pipeAuth.createProof(token, nonce)
     expect(proof).toHaveLength(pipeAuth.PROOF_BYTES)
@@ -22,8 +22,8 @@ describe('YCDesk service pipe HMAC authentication', () => {
   })
 
   it('rejects malformed token, nonce, and proof sizes', () => {
-    expect(() => pipeAuth.createProof('short', Buffer.alloc(pipeAuth.NONCE_BYTES))).toThrow('service_pipe_auth_token_invalid')
-    expect(() => pipeAuth.createProof('a'.repeat(32), Buffer.alloc(8))).toThrow('service_pipe_auth_nonce_invalid')
-    expect(pipeAuth.verifyProof('a'.repeat(32), Buffer.alloc(pipeAuth.NONCE_BYTES), Buffer.alloc(8))).toBe(false)
+    expect(() => pipeAuth.createProof(Buffer.alloc(8), Buffer.alloc(pipeAuth.NONCE_BYTES))).toThrow('service_pipe_auth_key_invalid')
+    expect(() => pipeAuth.createProof(Buffer.alloc(32, 0x3a), Buffer.alloc(8))).toThrow('service_pipe_auth_nonce_invalid')
+    expect(pipeAuth.verifyProof(Buffer.alloc(32, 0x3a), Buffer.alloc(pipeAuth.NONCE_BYTES), Buffer.alloc(8))).toBe(false)
   })
 })
