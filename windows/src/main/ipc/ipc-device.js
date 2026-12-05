@@ -4,7 +4,9 @@ const fs = require('fs')
 const os = require('os')
 const crypto = require('crypto')
 
-const deviceIdFilePath = path.join(os.homedir(), '.ycdesk_device_id')
+const serviceDataStore = require('../../../service/service-data-store')
+const deviceIdFilePath = path.join(serviceDataStore.SHARED_DATA_DIRECTORY, 'device-id')
+const legacyDeviceIdFilePath = path.join(os.homedir(), '.ycdesk_device_id')
 let deviceId = null
 let logger = null
 
@@ -33,15 +35,25 @@ function validateDeviceId(id) {
 }
 
 function loadDeviceId() {
-  try {
-    if (fs.existsSync(deviceIdFilePath)) {
-      const storedId = fs.readFileSync(deviceIdFilePath, 'utf8').trim()
-      const validation = validateDeviceId(storedId)
-      if (validation.valid) return storedId.toUpperCase()
-    }
-  } catch (e) {
-    console.error('读取设备ID失败:', e)
+  serviceDataStore.ensureSharedDataDirectory()
+
+  const sharedId = serviceDataStore.readText('device-id')
+  if (sharedId) {
+    const validation = validateDeviceId(sharedId.trim())
+    if (validation.valid) return sharedId.trim().toUpperCase()
   }
+
+  // Migrate the previous per-user device ID so service and desktop app use
+  // the same identity across the LocalSystem/user profile boundary.
+  if (fs.existsSync(legacyDeviceIdFilePath)) {
+    const legacyId = fs.readFileSync(legacyDeviceIdFilePath, 'utf8').trim()
+    const validation = validateDeviceId(legacyId)
+    if (validation.valid) {
+      saveDeviceId(legacyId)
+      return legacyId.toUpperCase()
+    }
+  }
+
   const newId = generateDeviceId()
   saveDeviceId(newId)
   return newId
@@ -51,10 +63,10 @@ function saveDeviceId(id) {
   const validation = validateDeviceId(id)
   if (!validation.valid) throw new Error(validation.message)
   try {
-    fs.writeFileSync(deviceIdFilePath, id.trim().toUpperCase(), 'utf8')
+    serviceDataStore.writeTextAtomic('device-id', id.trim().toUpperCase())
     return true
   } catch (e) {
-    console.error('保存设备ID失败:', e)
+    console.error('保存设备ID失败:', e.message)
     throw new Error('保存设备ID失败')
   }
 }
