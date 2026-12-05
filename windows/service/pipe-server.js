@@ -43,7 +43,7 @@ class PipeServer {
     }
     this._stopped = false
     if (!Buffer.isBuffer(this.authKey) || this.authKey.length !== pipeAuth.PROOF_BYTES) {
-      return Promise.reject(new Error('service_pipe_auth_token_unavailable'))
+      return Promise.reject(new Error('service_pipe_auth_key_unavailable'))
     }
 
     return new Promise((resolve, reject) => {
