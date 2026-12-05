@@ -1,7 +1,7 @@
 const fs = require('fs')
 const path = require('path').win32
 const { execFileSync } = require('child_process')
-const { SHARED_DATA_DIRECTORY } = require('./service-data-store')
+const { SHARED_DATA_DIRECTORY, assertSharedDataDirectory } = require('./service-data-store')
 
 const systemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
 const powershellPath = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -23,6 +23,7 @@ function loadAuthToken(options = {}) {
   let encrypted = null
   let plaintext = null
   try {
+    if (!options.filePath) assertSharedDataDirectory()
     const stats = fs.lstatSync(filePath)
     if (!stats.isFile() || stats.isSymbolicLink() || stats.size < 32 || stats.size > 64 * 1024) {
       throw new Error('service_auth_file_invalid')
