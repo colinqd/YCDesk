@@ -122,17 +122,28 @@ Initial allowed operations only:
 
 | Direction | Operation | Payload |
 |---|---|---|
+| Electron → Helper | `get-device-id` | No payload |
+| Electron → Helper | `set-device-id` | Validated 6–16 character alphanumeric ID |
+| Electron → Helper | `get-auto-connect-config` | No payload |
+| Electron → Helper | `set-auto-connect-config` | Closed config schema; bounded to 64 KiB |
 | Helper → Node | `get-signaling-status` | No caller-controlled fields |
 | Helper → Node | `notify-webrtc-ready` | Fixed enum / bounded metadata only |
+| Node → Helper | `read-config` / `write-config-atomic` | Fixed managed-name enum and bounded data |
+| Node → Helper | `append-service-log` | Bounded log record; no path |
+| Node → Helper | `read-signaling-token-blob` | Fixed encrypted blob only |
 | Node → Helper | `publish-signaling-status` | Closed schema of connection state fields |
 | Node → Helper | `notify-incoming-connection` | Validated device identifier |
 | Node → Helper | `shutdown` | No payload |
 
+The helper may serve the two Electron configuration commands directly from its ProgramData broker. The Node service uses the private stdio operations for its own configuration reads and service-log appends. The Electron main process must stop calling `serviceDataStore.readText()` / `writeTextAtomic()` for shared ProgramData files after cutover; `ipc-device.js` and `ipc-auto-connect.js` must use the authenticated service-control API instead. User-profile legacy migration may read its old per-user file, but the migrated value must be written through the fixed helper operation.
+
+The service daemon currently reads `device-id` and `auto-connect.json`, and appends `service-daemon.log`. The Electron main process currently reads/writes `device-id` and `auto-connect.json`. The service's `auth-token-store.js` currently reads `service-auth.dat` and `service-pipe-auth.dat` by pathname before DPAPI decryption. All these shared ProgramData callers must be migrated; no parallel pathname-based reader/writer may remain after cutover.
+
+The helper retains the pipe key in its own memory and never returns it to Node or renderer. It reads and decrypts `service-pipe-auth.dat` itself. Node may receive only the encrypted `service-auth.dat` bytes because the Node signaling client needs the signaling token for its outbound connection; DPAPI decryption remains a separate, narrowly scoped operation and the plaintext token must never be confused with the pipe key.
+
 Responses must correlate to request IDs. Unknown commands, unexpected fields, duplicate IDs, invalid state transitions, or messages from an unavailable session are rejected. The helper must not let a pipe client select a Node method name or forward an arbitrary command string.
 
 The Node service must validate helper messages again. The helper must validate Node messages too; a compromised or malformed parent message must not become an arbitrary client notification.
-
-The helper retains the pipe key in its own memory. It must not return the pipe key to Node or renderer. If Node needs the signaling token for its outbound signaling connection, that credential remains a separate narrowly scoped input and must never be confused with the pipe key.
 
 ## 6. ProgramData broker contract
 
@@ -148,7 +159,7 @@ Initial operation allowlist:
 | `read-auth-blob` | Fixed encrypted blob names only | Return encrypted bytes only where Node needs them; never accept a path |
 | `shutdown` | No payload | Close handles and exit cleanly |
 
-The final operation list must be reconciled with every current caller before implementation. Do not add a generic `read-file`, `write-file`, `delete-file`, or path parameter.
+The final operation list must be reconciled with every current caller before implementation. The current `Provision-AuthToken.ps1` also writes `service-auth.dat` and `service-pipe-auth.dat` directly. Replace that path-based provisioning write with a signed native provisioning mode/CLI that accepts the token only through stdin, generates the independent pipe key internally, protects the blobs with DPAPI LocalMachine scope, and creates/replaces only those two fixed names through verified directory-relative handles. It must require an elevated administrator context, enforce the exact file ACL, and never print or place plaintext secrets in arguments, environment variables, or logs. Do not add a generic `read-file`, `write-file`, `delete-file`, or path parameter.
 
 For every opened file, validate on the opened handle: object type, reparse tag, owner, protected DACL, exact ACE set, hard-link count, file identity, and size bound. Perform the operation through that same handle. Reject symlink, junction, mount point, other reparse tags, unexpected hard links, and identity changes. For atomic replacement, preserve the previous valid file on any pre-commit failure and never use delete-then-rename.
 
