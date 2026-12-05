@@ -17,15 +17,17 @@ function validateTokenBytes(tokenBytes) {
   return Buffer.from(token, 'utf8').equals(tokenBytes)
 }
 
-function loadAuthToken(runExecFileSync = execFileSync) {
+function loadAuthToken(options = {}) {
+  const filePath = options.filePath || AUTH_TOKEN_FILE
+  const runExecFileSync = options.runExecFileSync || execFileSync
   let encrypted = null
   let plaintext = null
   try {
-    const stats = fs.lstatSync(AUTH_TOKEN_FILE)
+    const stats = fs.lstatSync(filePath)
     if (!stats.isFile() || stats.isSymbolicLink() || stats.size < 32 || stats.size > 64 * 1024) {
       throw new Error('service_auth_file_invalid')
     }
-    encrypted = fs.readFileSync(AUTH_TOKEN_FILE)
+    encrypted = fs.readFileSync(filePath)
     const script = [
       "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.Security",
