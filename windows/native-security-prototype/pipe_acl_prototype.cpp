@@ -54,24 +54,18 @@ bool GetLogonSidString(HANDLE token, std::wstring& result) {
   std::vector<BYTE> buffer(required);
   if (!GetTokenInformation(token, TokenGroups, buffer.data(), required, &required)) return false;
   const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+  bool foundLogonSid = false;
   for (DWORD i = 0; i < groups->GroupCount; ++i) {
     const auto& group = groups->Groups[i];
-    if ((group.Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID && IsValidSid(group.Sid)) {
-      LPWSTR sidText = nullptr;
-      if (!ConvertSidToStringSidW(group.Sid, &sidText)) return false;
-      LocalMemory sidMemory(sidText);
-      result.assign(sidText);
-      return true;
-    }
+    if ((group.Attributes & SE_GROUP_LOGON_ID) != SE_GROUP_LOGON_ID) continue;
+    if (!IsValidSid(group.Sid) || foundLogonSid) return false;
+    LPWSTR sidText = nullptr;
+    if (!ConvertSidToStringSidW(group.Sid, &sidText)) return false;
+    LocalMemory sidMemory(sidText);
+    result.assign(sidText);
+    foundLogonSid = true;
   }
-  return false;
-}
-
-bool GetCurrentLogonSid(std::wstring& result) {
-  HANDLE rawToken = nullptr;
-  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &rawToken)) return false;
-  UniqueHandle token(rawToken);
-  return GetLogonSidString(token.get(), result);
+  return foundLogonSid;
 }
 bool GetTokenUserSidString(HANDLE token, std::wstring& result) {
   DWORD required = 0;
