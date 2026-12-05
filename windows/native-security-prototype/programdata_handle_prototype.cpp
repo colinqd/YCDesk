@@ -3,6 +3,7 @@
 #include <winternl.h>
 #include <sddl.h>
 #include <aclapi.h>
+#include <winioctl.h>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -201,6 +202,88 @@ UniqueHandle OpenRelativeFile(HANDLE directory, const std::wstring& leaf,
     return UniqueHandle(INVALID_HANDLE_VALUE);
   }
   return UniqueHandle(rawFile);
+}
+
+UniqueHandle OpenRelativeDirectory(HANDLE directory, const std::wstring& leaf,
+                                 ACCESS_MASK access, ULONG disposition) {
+  if (!IsSafeLeafName(leaf)) return UniqueHandle(INVALID_HANDLE_VALUE);
+  const auto ntCreateFile = ResolveNtCreateFile();
+  if (!ntCreateFile) return UniqueHandle(INVALID_HANDLE_VALUE);
+
+  UNICODE_STRING name{};
+  name.Buffer = const_cast<PWSTR>(leaf.c_str());
+  name.Length = static_cast<USHORT>(leaf.size() * sizeof(WCHAR));
+  name.MaximumLength = name.Length;
+  OBJECT_ATTRIBUTES attributes{};
+  attributes.Length = sizeof(attributes);
+  attributes.RootDirectory = directory;
+  attributes.ObjectName = &name;
+  attributes.Attributes = OBJ_CASE_INSENSITIVE;
+
+  IO_STATUS_BLOCK ioStatus{};
+  HANDLE rawDirectory = INVALID_HANDLE_VALUE;
+  const NTSTATUS status = ntCreateFile(&rawDirectory, access, &attributes, &ioStatus, nullptr,
+      FILE_ATTRIBUTE_NORMAL,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+      disposition,
+      FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+      nullptr, 0);
+  if (!NT_SUCCESS(status) || !rawDirectory || rawDirectory == INVALID_HANDLE_VALUE) {
+    std::wcerr << L"NtCreateFile(directory) failed, NTSTATUS=0x" << std::hex
+               << static_cast<unsigned long>(status) << std::dec << L" leaf=" << leaf << L"\n";
+    return UniqueHandle(INVALID_HANDLE_VALUE);
+  }
+  return UniqueHandle(rawDirectory);
+}
+
+struct MountPointReparseData {
+  ULONG ReparseTag;
+  USHORT ReparseDataLength;
+  USHORT Reserved;
+  USHORT SubstituteNameOffset;
+  USHORT SubstituteNameLength;
+  USHORT PrintNameOffset;
+  USHORT PrintNameLength;
+  WCHAR PathBuffer[1];
+};
+
+bool CreateDirectoryJunction(const std::wstring& junctionPath, const std::wstring& targetPath) {
+  if (!CreateDirectoryW(junctionPath.c_str(), nullptr)) return false;
+  UniqueHandle junction(CreateFileW(junctionPath.c_str(),
+      GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (!junction || junction.get() == INVALID_HANDLE_VALUE) {
+    RemoveDirectoryW(junctionPath.c_str());
+    return false;
+  }
+
+  const std::wstring substituteName = L"\\??\\" + targetPath;
+  const std::wstring printName = targetPath;
+  const size_t pathChars = substituteName.size() + 1 + printName.size() + 1;
+  const size_t pathBytes = pathChars * sizeof(WCHAR);
+  const size_t totalBytes = offsetof(MountPointReparseData, PathBuffer) + pathBytes;
+  std::vector<BYTE> storage(totalBytes);
+  auto* data = reinterpret_cast<MountPointReparseData*>(storage.data());
+  std::memset(data, 0, storage.size());
+  data->ReparseTag = IO_REPARSE_TAG_MOUNT_POINT;
+  data->ReparseDataLength = static_cast<USHORT>(8 + pathBytes);
+  data->SubstituteNameOffset = 0;
+  data->SubstituteNameLength = static_cast<USHORT>(substituteName.size() * sizeof(WCHAR));
+  data->PrintNameOffset = static_cast<USHORT>(data->SubstituteNameLength + sizeof(WCHAR));
+  data->PrintNameLength = static_cast<USHORT>(printName.size() * sizeof(WCHAR));
+  std::memcpy(data->PathBuffer, substituteName.c_str(), data->SubstituteNameLength);
+  std::memcpy(reinterpret_cast<BYTE*>(data->PathBuffer) + data->PrintNameOffset,
+      printName.c_str(), data->PrintNameLength);
+
+  DWORD returned = 0;
+  const bool created = DeviceIoControl(junction.get(), FSCTL_SET_REPARSE_POINT,
+      data, static_cast<DWORD>(totalBytes), nullptr, 0, &returned, nullptr) != FALSE;
+  if (!created) {
+    junction.reset();
+    RemoveDirectoryW(junctionPath.c_str());
+  }
+  return created;
 }
 
 bool RenameWithinDirectory(HANDLE file, HANDLE directory, const std::wstring& newLeaf, NTSTATUS* nativeStatus = nullptr) {
