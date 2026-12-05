@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <sddl.h>
 #include <aclapi.h>
+#include <lm.h>
+#include <wincrypt.h>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -231,6 +233,114 @@ bool SpawnChild(const std::wstring& executable, const std::wstring& mode,
       CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process) != FALSE;
 }
 
+
+std::wstring GenerateProbePassword() {
+  HCRYPTPROV provider = 0;
+  if (!CryptAcquireContextW(&provider, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT))
+    return {};
+  BYTE random[28]{};
+  const BOOL generated = CryptGenRandom(provider, sizeof(random), random);
+  CryptReleaseContext(provider, 0);
+  if (!generated) return {};
+  const wchar_t alphabet[] = L"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+  std::wstring password = L"Aa7!";
+  for (BYTE value : random) password.push_back(alphabet[value % (sizeof(alphabet) / sizeof(alphabet[0]) - 1)]);
+  return password;
+}
+
+bool CreateProbeLocalUser(const std::wstring& userName, const std::wstring& password) {
+  USER_INFO_1 user{};
+  user.usri1_name = const_cast<LPWSTR>(userName.c_str());
+  user.usri1_password = const_cast<LPWSTR>(password.c_str());
+  user.usri1_priv = USER_PRIV_USER;
+  user.usri1_flags = UF_SCRIPT | UF_NORMAL_ACCOUNT | UF_DONT_EXPIRE_PASSWD;
+  DWORD parameterError = 0;
+  const NET_API_STATUS status = NetUserAdd(nullptr, 1, reinterpret_cast<LPBYTE>(&user), &parameterError);
+  if (status != NERR_Success) {
+    std::wcerr << L"NetUserAdd failed, status=" << status
+               << L", parameter=" << parameterError << L"\n";
+    return false;
+  }
+  return true;
+}
+
+bool RunDeniedClientAsUser(const std::wstring& executable, const std::wstring& userName,
+                           const std::wstring& password, const std::wstring& pipeName) {
+  std::wstring command = L"\"" + executable + L"\" --denied-client \"" + pipeName + L"\"";
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessWithLogonW(userName.c_str(), L".", password.c_str(), 0,
+          executable.c_str(), command.data(), CREATE_NO_WINDOW, nullptr, nullptr,
+          &startup, &process)) {
+    std::wcerr << Win32Error(L"CreateProcessWithLogonW(probe user)") << L"\n";
+    return false;
+  }
+  UniqueHandle processHandle(process.hProcess);
+  UniqueHandle threadHandle(process.hThread);
+  const DWORD wait = WaitForSingleObject(process.hProcess, 15000);
+  DWORD exitCode = STILL_ACTIVE;
+  const bool exited = wait == WAIT_OBJECT_0 &&
+      GetExitCodeProcess(process.hProcess, &exitCode) != FALSE;
+  if (!exited || exitCode != 0) {
+    std::wcerr << L"Cross-user pipe denial probe failed, exit=" << exitCode
+               << L", wait=" << wait << L"\n";
+    TerminateProcess(process.hProcess, 99);
+    return false;
+  }
+  return true;
+}
+
+bool RunCrossUserDenialTest(const std::wstring& executable) {
+  const std::wstring suffix = std::to_wstring(GetCurrentProcessId());
+  const std::wstring userName = L"YCDeskPipeProbe" + suffix;
+  const std::wstring password = GenerateProbePassword();
+  if (password.empty() || !CreateProbeLocalUser(userName, password)) return false;
+
+  const std::wstring pipeName = L"\\\\.\\pipe\\YCDesk.NativeBoundary.CrossUser." + suffix;
+  PROCESS_INFORMATION server{};
+  bool passed = false;
+  if (!SpawnChild(executable, L"--server", pipeName, server)) {
+    std::wcerr << Win32Error(L"CreateProcessW(cross-user server)") << L"\n";
+  } else {
+    if (WaitNamedPipeW(pipeName.c_str(), 10000)) {
+      passed = RunDeniedClientAsUser(executable, userName, password, pipeName);
+    } else {
+      std::wcerr << Win32Error(L"WaitNamedPipeW(cross-user probe)") << L"\n";
+    }
+    TerminateProcess(server.hProcess, 98);
+    WaitForSingleObject(server.hProcess, 5000);
+    CloseHandle(server.hThread);
+    CloseHandle(server.hProcess);
+  }
+
+  const NET_API_STATUS deleteStatus = NetUserDel(nullptr, userName.c_str());
+  if (deleteStatus != NERR_Success)
+    std::wcerr << L"NetUserDel cleanup failed, status=" << deleteStatus << L"\n";
+  if (passed) std::wcout << L"PASS: a different local account is denied by the creation-time pipe DACL\n";
+  return passed && deleteStatus == NERR_Success;
+}
+
+int RunDeniedClient(const std::wstring& pipeName) {
+  if (!WaitNamedPipeW(pipeName.c_str(), 5000)) {
+    std::wcerr << Win32Error(L"WaitNamedPipeW(denied client)") << L"\n";
+    return 50;
+  }
+  HANDLE pipe = CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+      OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+  if (pipe != INVALID_HANDLE_VALUE) {
+    CloseHandle(pipe);
+    std::wcerr << L"Unexpectedly connected to a pipe owned by another logon SID\n";
+    return 51;
+  }
+  const DWORD error = GetLastError();
+  if (error != ERROR_ACCESS_DENIED) {
+    std::wcerr << L"Cross-user pipe open failed for an unexpected reason: " << error << L"\n";
+    return 52;
+  }
+  return 0;
+}
+
 int RunSelfTest() {
   std::vector<wchar_t> path(32768);
   const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
@@ -267,6 +377,7 @@ int RunSelfTest() {
     std::wcerr << L"Self-test failed: client=" << clientExit << L", server=" << serverExit << L"\n";
     return 45;
   }
+  if (!RunCrossUserDenialTest(executable)) return 46;
   std::wcout << L"PASS: native named-pipe security prototype self-test\n";
   return 0;
 }
@@ -276,6 +387,7 @@ int wmain(int argc, wchar_t** argv) {
   if (argc == 2 && std::wstring(argv[1]) == L"--self-test") return RunSelfTest();
   if (argc == 3 && std::wstring(argv[1]) == L"--server") return RunServer(argv[2]);
   if (argc == 3 && std::wstring(argv[1]) == L"--client") return RunClient(argv[2]);
+  if (argc == 3 && std::wstring(argv[1]) == L"--denied-client") return RunDeniedClient(argv[2]);
   std::wcerr << L"Usage: ycdesk-pipe-prototype.exe --self-test | --server <pipe> | --client <pipe>\n";
   return 2;
 }
