@@ -161,6 +161,15 @@ class PipeServer {
           return
         }
 
+        // Pending clients may have connected while capacity was available.
+        // Re-check the authenticated limit at promotion time so simultaneous
+        // successful handshakes cannot exceed MAX_CLIENTS.
+        if (this._authorizedClients.size >= MAX_CLIENTS) {
+          this.logger.warn('服务管道已认证客户端数量已达上限')
+          try { client.destroy() } catch (e) {}
+          return
+        }
+
         authenticated = true
         this._pendingAuthClients.delete(client)
         proof.fill(0)
