@@ -1,0 +1,278 @@
+#define _WIN32_WINNT 0x0A00
+#include <windows.h>
+#include <sddl.h>
+#include <aclapi.h>
+#include <iostream>
+#include <string>
+#include <vector>
+#include <memory>
+
+namespace {
+struct HandleCloser {
+  void operator()(HANDLE handle) const noexcept {
+    if (handle && handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
+  }
+};
+using UniqueHandle = std::unique_ptr<void, HandleCloser>;
+struct LocalFreeDeleter {
+  void operator()(void* value) const noexcept { if (value) LocalFree(value); }
+};
+using LocalMemory = std::unique_ptr<void, LocalFreeDeleter>;
+
+class RevertImpersonation final {
+ public:
+  ~RevertImpersonation() { if (active_) RevertToSelf(); }
+  void activate() noexcept { active_ = true; }
+  RevertImpersonation() = default;
+  RevertImpersonation(const RevertImpersonation&) = delete;
+  RevertImpersonation& operator=(const RevertImpersonation&) = delete;
+ private:
+  bool active_ = false;
+};
+
+std::wstring Win32Error(const wchar_t* operation) {
+  return std::wstring(operation) + L" failed (Win32=" + std::to_wstring(GetLastError()) + L")";
+}
+
+bool GetLogonSidString(HANDLE token, std::wstring& result) {
+  DWORD required = 0;
+  GetTokenInformation(token, TokenGroups, nullptr, 0, &required);
+  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || required == 0) return false;
+  std::vector<BYTE> buffer(required);
+  if (!GetTokenInformation(token, TokenGroups, buffer.data(), required, &required)) return false;
+  const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+  for (DWORD i = 0; i < groups->GroupCount; ++i) {
+    const auto& group = groups->Groups[i];
+    if ((group.Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID && IsValidSid(group.Sid)) {
+      LPWSTR sidText = nullptr;
+      if (!ConvertSidToStringSidW(group.Sid, &sidText)) return false;
+      LocalMemory sidMemory(sidText);
+      result.assign(sidText);
+      return true;
+    }
+  }
+  return false;
+}
+
+bool GetCurrentLogonSid(std::wstring& result) {
+  HANDLE rawToken = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &rawToken)) return false;
+  UniqueHandle token(rawToken);
+  return GetLogonSidString(token.get(), result);
+}
+
+bool SidTextEquals(PSID sid, const std::wstring& expected) {
+  LPWSTR sidText = nullptr;
+  if (!ConvertSidToStringSidW(sid, &sidText)) return false;
+  LocalMemory sidMemory(sidText);
+  return expected == sidText;
+}
+
+bool VerifyPipeDacl(HANDLE pipe, const std::wstring& expectedLogonSid) {
+  PACL dacl = nullptr;
+  PSECURITY_DESCRIPTOR rawDescriptor = nullptr;
+  const DWORD status = GetSecurityInfo(pipe, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION,
+                                       nullptr, nullptr, &dacl, nullptr, &rawDescriptor);
+  LocalMemory descriptor(rawDescriptor);
+  if (status != ERROR_SUCCESS || !dacl || !rawDescriptor) return false;
+  SECURITY_DESCRIPTOR_CONTROL control = 0;
+  DWORD revision = 0;
+  if (!GetSecurityDescriptorControl(rawDescriptor, &control, &revision) ||
+      (control & SE_DACL_PROTECTED) == 0 || dacl->AceCount != 2) return false;
+
+  BYTE systemSidBuffer[SECURITY_MAX_SID_SIZE]{};
+  DWORD systemSidSize = sizeof(systemSidBuffer);
+  if (!CreateWellKnownSid(WinLocalSystemSid, nullptr, systemSidBuffer, &systemSidSize)) return false;
+  bool sawSystem = false;
+  bool sawLogon = false;
+  for (DWORD i = 0; i < dacl->AceCount; ++i) {
+    void* rawAce = nullptr;
+    if (!GetAce(dacl, i, &rawAce)) return false;
+    const auto* header = static_cast<const ACE_HEADER*>(rawAce);
+    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) return false;
+    const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(rawAce);
+    PSID aceSid = const_cast<DWORD*>(&ace->SidStart);
+    if (!IsValidSid(aceSid)) return false;
+    if (EqualSid(aceSid, systemSidBuffer)) {
+      if (ace->Mask != GENERIC_ALL) return false;
+      sawSystem = true;
+    } else if (SidTextEquals(aceSid, expectedLogonSid)) {
+      if (ace->Mask != (FILE_GENERIC_READ | FILE_GENERIC_WRITE)) return false;
+      sawLogon = true;
+    } else {
+      return false;
+    }
+  }
+  return sawSystem && sawLogon;
+}
+
+bool ReadExact(HANDLE pipe, char* data, DWORD size) {
+  DWORD read = 0;
+  return ReadFile(pipe, data, size, &read, nullptr) && read == size;
+}
+bool WriteExact(HANDLE pipe, const char* data, DWORD size) {
+  DWORD written = 0;
+  return WriteFile(pipe, data, size, &written, nullptr) && written == size;
+}
+
+int RunServer(const std::wstring& pipeName) {
+  std::wstring expectedLogonSid;
+  if (!GetCurrentLogonSid(expectedLogonSid)) {
+    std::wcerr << L"Unable to resolve the current process logon SID\n";
+    return 10;
+  }
+  const std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GRGW;;;" + expectedLogonSid + L")";
+  PSECURITY_DESCRIPTOR rawDescriptor = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          sddl.c_str(), SDDL_REVISION_1, &rawDescriptor, nullptr)) {
+    std::wcerr << Win32Error(L"ConvertStringSecurityDescriptorToSecurityDescriptorW") << L"\n";
+    return 11;
+  }
+  LocalMemory descriptor(rawDescriptor);
+  SECURITY_ATTRIBUTES attributes{};
+  attributes.nLength = sizeof(attributes);
+  attributes.lpSecurityDescriptor = rawDescriptor;
+  attributes.bInheritHandle = FALSE;
+
+  UniqueHandle pipe(CreateNamedPipeW(pipeName.c_str(),
+      PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+      1, 4096, 4096, 0, &attributes));
+  if (!pipe || pipe.get() == INVALID_HANDLE_VALUE) {
+    std::wcerr << Win32Error(L"CreateNamedPipeW") << L"\n";
+    return 12;
+  }
+  if (!SetHandleInformation(pipe.get(), HANDLE_FLAG_INHERIT, 0) ||
+      !VerifyPipeDacl(pipe.get(), expectedLogonSid)) {
+    std::wcerr << L"Pipe handle inheritance or creation-time DACL verification failed\n";
+    return 13;
+  }
+  BOOL connected = ConnectNamedPipe(pipe.get(), nullptr);
+  if (!connected && GetLastError() != ERROR_PIPE_CONNECTED) {
+    std::wcerr << Win32Error(L"ConnectNamedPipe") << L"\n";
+    return 14;
+  }
+
+  ULONG clientPid = 0;
+  if (!GetNamedPipeClientProcessId(pipe.get(), &clientPid) || clientPid == 0) {
+    std::wcerr << Win32Error(L"GetNamedPipeClientProcessId") << L"\n";
+    return 15;
+  }
+  UniqueHandle clientProcess(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, clientPid));
+  if (!clientProcess || GetProcessId(clientProcess.get()) != clientPid) {
+    std::wcerr << L"Unable to bind the connected client PID to a live process handle\n";
+    return 16;
+  }
+  if (!ImpersonateNamedPipeClient(pipe.get())) {
+    std::wcerr << Win32Error(L"ImpersonateNamedPipeClient") << L"\n";
+    return 17;
+  }
+  RevertImpersonation revert;
+  revert.activate();
+  HANDLE rawThreadToken = nullptr;
+  if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &rawThreadToken)) {
+    std::wcerr << Win32Error(L"OpenThreadToken") << L"\n";
+    return 18;
+  }
+  UniqueHandle threadToken(rawThreadToken);
+  std::wstring clientLogonSid;
+  if (!GetLogonSidString(threadToken.get(), clientLogonSid) || clientLogonSid != expectedLogonSid) {
+    std::wcerr << L"Connected client logon SID did not match the pipe DACL identity\n";
+    return 19;
+  }
+
+  char request[4]{};
+  if (!ReadExact(pipe.get(), request, sizeof(request)) || std::string(request, sizeof(request)) != "PING") {
+    std::wcerr << L"Invalid or incomplete client frame\n";
+    return 20;
+  }
+  if (!WriteExact(pipe.get(), "PONG", 4)) {
+    std::wcerr << Win32Error(L"WriteFile") << L"\n";
+    return 21;
+  }
+  FlushFileBuffers(pipe.get());
+  DisconnectNamedPipe(pipe.get());
+  std::wcout << L"PASS: creation-time protected DACL, local-only pipe, client PID, and logon SID verified\n";
+  return 0;
+}
+
+int RunClient(const std::wstring& pipeName) {
+  UniqueHandle pipe(INVALID_HANDLE_VALUE);
+  for (int attempt = 0; attempt < 100; ++attempt) {
+    if (WaitNamedPipeW(pipeName.c_str(), 100)) {
+      pipe.reset(CreateFileW(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+          OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr));
+      if (pipe && pipe.get() != INVALID_HANDLE_VALUE) break;
+    }
+    Sleep(100);
+  }
+  if (!pipe || pipe.get() == INVALID_HANDLE_VALUE) {
+    std::wcerr << Win32Error(L"CreateFileW(named pipe)") << L"\n";
+    return 30;
+  }
+  if (!WriteExact(pipe.get(), "PING", 4)) return 31;
+  char response[4]{};
+  if (!ReadExact(pipe.get(), response, sizeof(response)) || std::string(response, sizeof(response)) != "PONG") {
+    std::wcerr << L"Invalid server response\n";
+    return 32;
+  }
+  return 0;
+}
+
+bool SpawnChild(const std::wstring& executable, const std::wstring& mode,
+                const std::wstring& pipeName, PROCESS_INFORMATION& process) {
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  std::wstring command = L"\"" + executable + L"\" " + mode + L" \"" + pipeName + L"\"";
+  return CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE,
+      CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process) != FALSE;
+}
+
+int RunSelfTest() {
+  std::vector<wchar_t> path(32768);
+  const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  if (length == 0 || length >= path.size()) return 40;
+  const std::wstring executable(path.data(), length);
+  const std::wstring pipeName = L"\\\\.\\pipe\\YCDesk.NativeBoundary.Prototype." +
+      std::to_wstring(GetCurrentProcessId());
+  PROCESS_INFORMATION server{};
+  if (!SpawnChild(executable, L"--server", pipeName, server)) {
+    std::wcerr << Win32Error(L"CreateProcessW(server)") << L"\n";
+    return 41;
+  }
+  PROCESS_INFORMATION client{};
+  if (!SpawnChild(executable, L"--client", pipeName, client)) {
+    TerminateProcess(server.hProcess, 42);
+    CloseHandle(server.hThread);
+    CloseHandle(server.hProcess);
+    std::wcerr << Win32Error(L"CreateProcessW(client)") << L"\n";
+    return 42;
+  }
+  const DWORD clientWait = WaitForSingleObject(client.hProcess, 15000);
+  DWORD clientExit = 0;
+  if (clientWait == WAIT_OBJECT_0) GetExitCodeProcess(client.hProcess, &clientExit);
+  else TerminateProcess(client.hProcess, 43);
+  CloseHandle(client.hThread);
+  CloseHandle(client.hProcess);
+  const DWORD serverWait = WaitForSingleObject(server.hProcess, 15000);
+  DWORD serverExit = 0;
+  if (serverWait == WAIT_OBJECT_0) GetExitCodeProcess(server.hProcess, &serverExit);
+  else TerminateProcess(server.hProcess, 44);
+  CloseHandle(server.hThread);
+  CloseHandle(server.hProcess);
+  if (clientWait != WAIT_OBJECT_0 || serverWait != WAIT_OBJECT_0 || clientExit != 0 || serverExit != 0) {
+    std::wcerr << L"Self-test failed: client=" << clientExit << L", server=" << serverExit << L"\n";
+    return 45;
+  }
+  std::wcout << L"PASS: native named-pipe security prototype self-test\n";
+  return 0;
+}
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+  if (argc == 2 && std::wstring(argv[1]) == L"--self-test") return RunSelfTest();
+  if (argc == 3 && std::wstring(argv[1]) == L"--server") return RunServer(argv[2]);
+  if (argc == 3 && std::wstring(argv[1]) == L"--client") return RunClient(argv[2]);
+  std::wcerr << L"Usage: ycdesk-pipe-prototype.exe --self-test | --server <pipe> | --client <pipe>\n";
+  return 2;
+}
