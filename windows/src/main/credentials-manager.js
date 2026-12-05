@@ -8,7 +8,9 @@ const { createLogger } = require('./logger')
 const logger = createLogger()
 
 class CredentialsManager {
-  constructor() {
+  constructor(options = {}) {
+    this.safeStorage = options.safeStorage || safeStorage
+    this.app = options.app || app
     this._configDir = null
     this._credentialsFile = null
     this.credentialProviderAvailable = this.checkCredentialProvider()
@@ -20,8 +22,8 @@ class CredentialsManager {
     }
     
     try {
-      if (app && app.isReady()) {
-        this._configDir = path.join(app.getPath('userData'), 'data')
+      if (this.app && this.app.isReady()) {
+        this._configDir = path.join(this.app.getPath('userData'), 'data')
       } else {
         this._configDir = path.join(__dirname, '../..', 'data')
       }
@@ -74,7 +76,7 @@ class CredentialsManager {
   }
 
   isEncryptionAvailable() {
-    return safeStorage.isEncryptionAvailable()
+    return this.safeStorage.isEncryptionAvailable()
   }
 
   async saveUnlockPassword(password, remember = true) {
@@ -90,8 +92,8 @@ class CredentialsManager {
       }
 
       logger.info('[CredentialsManager] 检查加密可用性...')
-      const encryptionAvailable = safeStorage.isEncryptionAvailable()
-      logger.info('[CredentialsManager] safeStorage.isEncryptionAvailable() =', encryptionAvailable)
+      const encryptionAvailable = this.safeStorage.isEncryptionAvailable()
+      logger.info('[CredentialsManager] this.safeStorage.isEncryptionAvailable() =', encryptionAvailable)
       
       if (!encryptionAvailable) {
         logger.error('[CredentialsManager] 系统加密不可用')
@@ -101,7 +103,7 @@ class CredentialsManager {
       logger.info('[CredentialsManager] 开始加密密码...')
       let encryptedPassword
       try {
-        encryptedPassword = safeStorage.encryptString(password).toString('base64')
+        encryptedPassword = this.safeStorage.encryptString(password).toString('base64')
         logger.info('[CredentialsManager] 密码加密成功')
       } catch {
         logger.error('[CredentialsManager] 密码加密失败')
@@ -161,13 +163,13 @@ class CredentialsManager {
       const wasEncrypted = credentials.encrypted === true
 
       if (wasEncrypted) {
-        if (!safeStorage.isEncryptionAvailable()) {
+        if (!this.safeStorage.isEncryptionAvailable()) {
           logger.error('[CredentialsManager] 凭据已加密但系统加密当前不可用')
           return { success: false, password: null, error: '系统加密不可用' }
         }
         try {
           const encryptedBuffer = Buffer.from(credentials.encryptedPassword, 'base64')
-          password = safeStorage.decryptString(encryptedBuffer)
+          password = this.safeStorage.decryptString(encryptedBuffer)
         } catch {
           logger.error('[CredentialsManager] 密码解密失败')
           try {
@@ -222,4 +224,7 @@ class CredentialsManager {
   }
 }
 
-module.exports = new CredentialsManager()
+const credentialsManager = new CredentialsManager()
+credentialsManager.CredentialsManager = CredentialsManager
+
+module.exports = credentialsManager
