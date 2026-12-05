@@ -74,17 +74,27 @@ bool VerifyProtectedAcl(HANDLE handle, const std::wstring& expectedOwnerSid,
       OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
       &owner, nullptr, &dacl, nullptr, &rawDescriptor);
   LocalMemory descriptor(rawDescriptor);
-  if (status != ERROR_SUCCESS || !owner || !dacl || !rawDescriptor) return false;
+  if (status != ERROR_SUCCESS || !owner || !dacl || !rawDescriptor) {
+    std::wcerr << L"GetSecurityInfo failed, status=" << status << L"\n";
+    return false;
+  }
   LPWSTR ownerText = nullptr;
   if (!ConvertSidToStringSidW(owner, &ownerText)) return false;
   LocalMemory ownerMemory(ownerText);
-  if (expectedOwnerSid != ownerText) return false;
+  if (expectedOwnerSid != ownerText) {
+    std::wcerr << L"Unexpected owner SID: " << ownerText << L" expected " << expectedOwnerSid << L"\n";
+    return false;
+  }
 
   SECURITY_DESCRIPTOR_CONTROL control = 0;
   DWORD revision = 0;
   if (!GetSecurityDescriptorControl(rawDescriptor, &control, &revision) ||
       revision != SECURITY_DESCRIPTOR_REVISION ||
-      (control & SE_DACL_PROTECTED) == 0 || dacl->AceCount != 3) return false;
+      (control & SE_DACL_PROTECTED) == 0 || dacl->AceCount != 3) {
+    std::wcerr << L"Unexpected DACL control/ACE count: control=" << control
+               << L" revision=" << revision << L" ACEs=" << dacl->AceCount << L"\n";
+    return false;
+  }
 
   BYTE systemSid[SECURITY_MAX_SID_SIZE]{};
   DWORD systemSidSize = sizeof(systemSid);
@@ -103,7 +113,10 @@ bool VerifyProtectedAcl(HANDLE handle, const std::wstring& expectedOwnerSid,
     if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) return false;
     const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(rawAce);
     PSID aceSid = const_cast<DWORD*>(&ace->SidStart);
-    if (!IsValidSid(aceSid) || ace->Mask != FILE_ALL_ACCESS) return false;
+    if (!IsValidSid(aceSid) || ace->Mask != FILE_ALL_ACCESS) {
+      std::wcerr << L"Unexpected ProgramData ACE mask or SID\n";
+      return false;
+    }
     if (EqualSid(aceSid, systemSid)) sawSystem = true;
     else if (EqualSid(aceSid, adminSid)) sawAdmins = true;
     else {
@@ -111,7 +124,10 @@ bool VerifyProtectedAcl(HANDLE handle, const std::wstring& expectedOwnerSid,
       if (!ConvertSidToStringSidW(aceSid, &aceSidText)) return false;
       LocalMemory aceSidMemory(aceSidText);
       if (expectedUserSid == aceSidText) sawUser = true;
-      else return false;
+      else {
+        std::wcerr << L"Unexpected ProgramData ACE SID: " << aceSidText << L"\n";
+        return false;
+      }
     }
   }
   return sawSystem && sawAdmins && sawUser;
@@ -202,7 +218,7 @@ int RunSelfTest() {
     std::wcerr << L"Cannot resolve current user SID\n";
     return 10;
   }
-  const std::wstring sddl = L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + userSid + L")";
+  const std::wstring sddl = L"O:" + userSid + L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + userSid + L")";
   PSECURITY_DESCRIPTOR rawDescriptor = nullptr;
   if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
           sddl.c_str(), SDDL_REVISION_1, &rawDescriptor, nullptr)) {
@@ -233,12 +249,17 @@ int RunSelfTest() {
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     if (!directory || directory.get() == INVALID_HANDLE_VALUE) result = 14;
     FILE_ATTRIBUTE_TAG_INFO directoryTag{};
-    if (result == 0 &&
-        (!GetFileInformationByHandleEx(directory.get(), FileAttributeTagInfo,
-             &directoryTag, sizeof(directoryTag)) ||
-         (directoryTag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-         (directoryTag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
-         !VerifyProtectedAcl(directory.get(), userSid, userSid))) result = 15;
+    if (result == 0 && !GetFileInformationByHandleEx(directory.get(), FileAttributeTagInfo,
+             &directoryTag, sizeof(directoryTag))) {
+      std::wcerr << ErrorText(L"GetFileInformationByHandleEx(directory)") << L"\n";
+      result = 15;
+    }
+    if (result == 0 && ((directoryTag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+        (directoryTag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)) {
+      std::wcerr << L"Directory handle resolved to unexpected attributes: " << directoryTag.FileAttributes << L"\n";
+      result = 15;
+    }
+    if (result == 0 && !VerifyProtectedAcl(directory.get(), userSid, userSid)) result = 15;
 
     const ACCESS_MASK fileAccess = GENERIC_READ | GENERIC_WRITE | DELETE |
         READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE;
