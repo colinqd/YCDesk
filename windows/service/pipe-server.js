@@ -155,6 +155,8 @@ class PipeServer {
         }
 
         authenticated = true
+        proof.fill(0)
+        nonce.fill(0)
         clearTimeout(authTimer)
         this._authorizedClients.add(client)
         client.write(AUTH_ACK)
