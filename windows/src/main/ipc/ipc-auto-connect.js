@@ -4,8 +4,6 @@ const path = require('path')
 const os = require('os')
 const serviceDataStore = require('../../../service/service-data-store')
 
-const CONFIG_DIR = serviceDataStore.SHARED_DATA_DIRECTORY
-const AUTO_CONNECT_CONFIG = path.join(CONFIG_DIR, 'auto-connect.json')
 const LEGACY_AUTO_CONNECT_CONFIG = path.join(os.homedir(), '.ycdesk', 'auto-connect.json')
 
 function register(safeHandler, logFn) {
