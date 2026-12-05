@@ -4,7 +4,7 @@
 
 ## ⚠️ 重要提示：安装前必读
 
-**你无法直接安装 Credential Provider，因为 DLL 还没有编译！**
+Credential Provider DLL 必须从本仓库源码构建。不要复制其他项目或旧版本 DLL；DPAPI 文件格式与当前 DLL 必须保持一致。
 
 请先阅读 [INSTALLATION_GUIDE.md](INSTALLATION_GUIDE.md) 了解完整的安装步骤。
 
@@ -91,22 +91,23 @@ Start-Process powershell -Verb runAs -ArgumentList "-File install.ps1"
 
 2. **Credential Provider DLL**
    - 被 LogonUI.exe 加载，运行在 Winlogon 安全桌面上
-   - 检查是否有待处理的解锁请求
-   - 如果有，使用 Kerberos 协议打包凭据并自动登录
+   - 读取一次性凭据文件，通过 `CryptUnprotectData` 解密 machine-scope DPAPI 数据
+   - 校验 UTF-16LE 用户名/密码结构，立即清理加密文件和解密缓冲区
+   - 使用 Kerberos 协议打包凭据并自动登录
 
-3. **IPC 通信**
-   - Credential Provider 作为客户端连接到 IPC 服务器
-   - 发送 `REQUEST_UNLOCK` 命令
-   - 服务器响应用户名和密码（双 null 分隔的 UTF-16LE）
+3. **安全边界**
+   - 旧的 `YCDeskUnlock` / `RemoteDeskUnlock` 命名管道凭据通道已退役
+   - 文件缺失、DPAPI 解密失败、格式无效时均拒绝自动解锁，转为手动登录
 
 ---
 
+## 构建与交付
+
+Windows 安装包构建会先通过 CMake 从本仓库源码编译 Credential Provider，并将 DLL 放入安装包。PR CI 的 Windows job 也会独立编译该 C++ 项目。缺少 CMake / Visual C++ 工具链时构建应失败，不得回退到旧 DLL。
+
 ## 回退机制
 
-代码包含完整的回退机制：
-
-1. 首先尝试 Credential Provider 方式（最可靠）
-2. 如果 Credential Provider 不可用，回退到 robotjs 方式
+Credential Provider 不可用时，产品现有的 robotjs 路径可作为兼容回退；DPAPI 解密失败时不得尝试读取旧版明文凭据文件。
 
 ---
 
