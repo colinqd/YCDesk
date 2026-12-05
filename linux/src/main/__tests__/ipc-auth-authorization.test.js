@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const handlers = new Map()
 const createIpcMain = () => ({
-  handle: (channel, handler) => handlers.set(channel, handler)
+  handle: (channel, handler) => handlers.set(channel, handler),
+  on: () => {}
 })
 
 describe('Linux auth IPC authorization', () => {
