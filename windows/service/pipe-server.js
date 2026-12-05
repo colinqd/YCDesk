@@ -28,7 +28,7 @@ class PipeServer {
     this.server = null
     this._clients = new Set()
     this._authorizedClients = new Set()
-    this.authToken = options.authToken || authTokenStore.loadAuthToken()
+    this.authKey = options.authKey || authTokenStore.loadPipeSecret()
     this._seq = 0
     this._signalingStatus = null
     this._stopped = false
@@ -42,7 +42,7 @@ class PipeServer {
       return
     }
     this._stopped = false
-    if (!this.authToken || Buffer.byteLength(this.authToken, 'utf8') < 32) {
+    if (!Buffer.isBuffer(this.authKey) || this.authKey.length !== pipeAuth.PROOF_BYTES) {
       return Promise.reject(new Error('service_pipe_auth_token_unavailable'))
     }
 
@@ -148,7 +148,7 @@ class PipeServer {
 
         const magic = buffer.subarray(0, 4)
         const proof = buffer.subarray(4, packetLength)
-        if (!magic.equals(AUTH_RESPONSE) || !pipeAuth.verifyProof(this.authToken, nonce, proof)) {
+        if (!magic.equals(AUTH_RESPONSE) || !pipeAuth.verifyProof(this.authKey, nonce, proof)) {
           this.logger.warn('服务管道客户端认证失败')
           try { client.destroy() } catch (e) {}
           return
