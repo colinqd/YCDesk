@@ -241,7 +241,7 @@ int RunSelfTest() {
          !VerifyProtectedAcl(directory.get(), userSid, userSid))) result = 15;
 
     const ACCESS_MASK fileAccess = GENERIC_READ | GENERIC_WRITE | DELETE |
-        READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES;
+        READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE;
     if (result == 0) {
       UniqueHandle initial = OpenRelativeFile(directory.get(), L"initial.tmp", fileAccess,
           FILE_CREATE, rawDescriptor);
@@ -272,7 +272,7 @@ int RunSelfTest() {
         result = 19;
       } else {
         UniqueHandle hardLink = OpenRelativeFile(directory.get(), L"state-hardlink.dat",
-            FILE_READ_ATTRIBUTES | READ_CONTROL, FILE_OPEN);
+            FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE, FILE_OPEN);
         BY_HANDLE_FILE_INFORMATION linkInfo{};
         if (!hardLink || hardLink.get() == INVALID_HANDLE_VALUE ||
             !GetFileInformationByHandle(hardLink.get(), &linkInfo) ||
