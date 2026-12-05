@@ -21,6 +21,7 @@ describe('ElevationManager secure service boundary', () => {
     manager._getServiceAppPath = vi.fn(() => trustedApp)
     vi.spyOn(security, 'assertTrustedServiceAppDirectory').mockReturnValue(trustedApp)
     vi.spyOn(security, 'findTrustedNodeExe').mockReturnValue(trustedNode)
+    vi.spyOn(manager, '_runElevated').mockResolvedValue({ success: true })
   })
 
   afterEach(() => {
@@ -46,7 +47,6 @@ describe('ElevationManager secure service boundary', () => {
   })
 
   it('requests install only after both protected paths have been verified', async () => {
-    vi.spyOn(manager, '_runElevated').mockResolvedValue({ success: true })
     const result = await manager.installService()
     expect(result.success).toBe(true)
     expect(security.assertTrustedServiceAppDirectory).toHaveBeenCalledWith(trustedApp)
