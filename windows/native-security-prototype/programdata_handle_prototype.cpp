@@ -60,7 +60,7 @@ bool GetCurrentUserSid(std::wstring& sidText) {
 }
 
 bool IsSafeLeafName(const std::wstring& name) {
-  return !name.empty() && name != L"." && name != L".." &&
+  return !name.empty() && name.size() <= 255 && name != L"." && name != L".." &&
       name.find_first_of(L"\\/:") == std::wstring::npos &&
       name.find(L"..") == std::wstring::npos;
 }
