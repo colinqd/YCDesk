@@ -253,7 +253,8 @@ int RunCrashChild(const std::wstring& directoryPath, const std::wstring& stage) 
           sddl.c_str(), SDDL_REVISION_1, &rawDescriptor, nullptr)) return 41;
   LocalMemory descriptor(rawDescriptor);
   UniqueHandle directory(CreateFileW(directoryPath.c_str(),
-      FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL,
+      FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL |
+          FILE_ADD_FILE | FILE_DELETE_CHILD | DELETE,
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
   if (!directory || directory.get() == INVALID_HANDLE_VALUE) return 42;
