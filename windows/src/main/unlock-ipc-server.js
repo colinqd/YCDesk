@@ -4,11 +4,6 @@ const { createLogger } = require('./logger')
 
 const logger = createLogger()
 
-const DIAG_LOG = 'C:\\ProgramData\\YCDesk\\input_handler.log'
-function diagLog(msg) {
-  try { fs.appendFileSync(DIAG_LOG, `[${new Date().toISOString()}] [IPC] ${msg}\n`, 'utf8') } catch (e) {}
-}
-
 class UnlockIpcServer {
   constructor() {
     this.serverYCDesk = null
