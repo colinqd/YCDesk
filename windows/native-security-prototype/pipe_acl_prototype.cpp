@@ -230,6 +230,15 @@ int RunServer(const std::wstring& pipeName) {
     std::wcerr << L"Unable to bind the connected client PID to a live process handle\n";
     return 16;
   }
+  // Open the process token before impersonation. The subsequent comparison is
+  // against the pipe client's impersonation token, but token-handle acquisition
+  // must not depend on the restricted impersonation context.
+  HANDLE rawProcessToken = nullptr;
+  if (!OpenProcessToken(clientProcess.get(), TOKEN_QUERY, &rawProcessToken)) {
+    std::wcerr << Win32Error(L"OpenProcessToken(pipe client)") << L"\n";
+    return 23;
+  }
+  UniqueHandle processToken(rawProcessToken);
   if (!ImpersonateNamedPipeClient(pipe.get())) {
     std::wcerr << Win32Error(L"ImpersonateNamedPipeClient") << L"\n";
     return 17;
@@ -258,14 +267,8 @@ int RunServer(const std::wstring& pipeName) {
     return 19;
   }
 
-  // Bind the pipe's impersonated identity to the process handle obtained from
-  // GetNamedPipeClientProcessId; reject a token/process mismatch or PID reuse.
-  HANDLE rawProcessToken = nullptr;
-  if (!OpenProcessToken(clientProcess.get(), TOKEN_QUERY, &rawProcessToken)) {
-    std::wcerr << Win32Error(L"OpenProcessToken(pipe client)") << L"\n";
-    return 23;
-  }
-  UniqueHandle processToken(rawProcessToken);
+  // Bind the pipe's impersonated identity to the process token opened from
+  // the process handle obtained from GetNamedPipeClientProcessId.
   std::wstring processUserSid;
   std::wstring processLogonSid;
   DWORD processSessionId = 0;
