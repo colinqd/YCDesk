@@ -91,7 +91,14 @@ function start() {
 
   _startPromise = (async () => {
     try {
-      const serviceSid = serviceDataStore.getCurrentUserSid()
+      let serviceSid = null
+      try {
+        serviceSid = serviceDataStore.getCurrentUserSid()
+      } catch (error) {
+        logger.error('Unable to verify YCDeskService identity; refusing to start')
+        isRunning = false
+        return
+      }
       if (serviceSid !== 'S-1-5-18') {
         logger.error('YCDeskService must run as LocalSystem; refusing to start under another account')
         isRunning = false
