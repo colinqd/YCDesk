@@ -93,12 +93,21 @@ The helper should use the Windows Terminal Services APIs to enumerate eligible s
 
 Reject a missing or ambiguous logon SID, SYSTEM as the interactive user, a token/session mismatch, a disconnected session outside the explicit policy, or any API failure. Revalidate the session token when the session lifecycle changes; do not retain a stale authorization after logoff or user switch.
 
-The product must explicitly choose its concurrency policy before implementation:
+### 4.2.1 Confirmed v0.3 product session policy
 
-- **Single authorized interactive session:** expose one pipe endpoint and revoke it on logoff/session switch; or
-- **Multiple simultaneous sessions:** create a distinct pipe instance/name and DACL for each authorized logon SID/session, with isolated client state and per-session lifecycle.
+The v0.3 product policy is **one personal device owner and one authorized interactive logon session per device**. Multiple simultaneous Windows users are out of scope. This is a personal remote-access client, not a shared workstation or multi-user remote-desktop broker.
 
-Do not solve multi-session requirements by adding a broad group ACE. The initial implementation should follow the product's confirmed session policy; until that policy is decided, multi-session behavior is a release blocker rather than an inferred default.
+Implementation requirements:
+
+- Provision an explicit device-owner User SID during trusted installation/setup. Only that owner account may become the authorized interactive identity; do not authorize an arbitrary local account merely because it has an interactive session.
+- At any moment, authorize at most one logon session for that owner on the device. The endpoint is bound to that session's User SID, unique Logon SID, Session ID, and Authentication LUID.
+- Multiple YCDesk client processes/connections may connect from the same authorized logon session, subject to the configured connection limit. They share the same session authorization and must not weaken per-connection authentication, framing, or resource limits.
+- On owner logoff, session termination, or a change of the authorized logon identity/session, revoke the old authorization, close all clients bound to it, and destroy/recreate the session endpoint before accepting a new session.
+- A second simultaneous user session is never authorized. If the owner already has an authorized session, other users' sessions are denied; do not create per-user parallel endpoints.
+- Session ID reuse must not preserve authorization: the new token's User SID, Logon SID, and Authentication LUID must be freshly queried and compared.
+- If the owner identity cannot be established or the session transition cannot be verified, fail closed and leave the remote-control endpoint unavailable.
+
+This policy intentionally avoids multi-user session multiplexing in v0.3. Any future multi-user support requires a separate product decision and a new security design; it must not be enabled by broadening the pipe DACL.
 
 ### 4.3 Client verification
 
@@ -213,7 +222,7 @@ CI unit tests are necessary but insufficient. Record the Windows build number, s
 
 Do not begin production integration until all of the following are closed:
 
-- Confirm single-session versus multi-session product policy.
+- Enforce the confirmed v0.3 policy: one provisioned device-owner account and one authorized interactive logon session per device; multiple client connections are allowed only within that session.
 - Confirm Node/libuv stdio handle inheritance is sufficiently constrained or add a native launcher.
 - Complete junction, mount-point, and concurrent replacement adversarial tests in the ProgramData prototype.
 - Validate the helper startup path, signature policy, and service recovery behavior.
