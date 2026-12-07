@@ -93,6 +93,46 @@ The helper should use the Windows Terminal Services APIs to enumerate eligible s
 
 Reject a missing or ambiguous logon SID, SYSTEM as the interactive user, a token/session mismatch, a disconnected session outside the explicit policy, or any API failure. Revalidate the session token when the session lifecycle changes; do not retain a stale authorization after logoff or user switch.
 
+### 4.2.1 Device-owner SID provisioning and lifecycle
+
+The device-owner identity is an authorization anchor, not a secret. It must be provisioned once through a trusted, explicit setup flow and stored as a Windows SID (not as a username, display name, email address, or environment variable).
+
+#### Authoritative source and storage
+
+- The authoritative value is the owner SID obtained from a Windows access token associated with the interactive account explicitly selected and confirmed during trusted setup.
+- Do not derive the owner from the LocalSystem service token, Session 0, `whoami` executed by the service, an Electron renderer field, a command-line SID, an environment variable, or a username string supplied by an untrusted caller.
+- The setup UI must show the resolved account identity and SID to the operator and require an explicit confirmation before provisioning. Resolve account names to SIDs using Windows account APIs; after resolution, all authorization comparisons use binary SID equality.
+- If setup is elevated through UAC, preserve the initiating interactive identity through an authenticated, narrowly scoped bootstrap channel. The elevated component must independently validate the bootstrap caller's process token and session identity. If the UAC credential prompt switches to a different administrator account and the original interactive identity cannot be independently authenticated, stop and require an explicit administrator-led owner selection; never silently substitute the elevated administrator.
+- Persist the owner SID and schema version under a machine-wide location such as `HKLM\\SOFTWARE\\YCDesk\\Security`. Create the key with a protected DACL granting write access only to LocalSystem and local Administrators; the owner account receives no write permission. The service reads the value but does not accept runtime mutation from Node, Electron, or renderer IPC.
+- Validate the registry value type, SID syntax, canonical binary SID, key owner, DACL control flags, and exact allowed ACE set on every load. Missing, malformed, inherited, defaulted, or unexpectedly permissive state is a hard startup failure for the native authorization boundary.
+- The SID is not confidential. Its integrity is protected by the machine ACL and the trusted-administrator boundary. Do not encrypt it merely to imply stronger security; DPAPI remains appropriate for actual secrets such as the pipe key.
+
+#### Initial provisioning transaction
+
+1. The trusted installer/setup flow discovers the intended interactive account from its authenticated bootstrap context, resolves its token User SID, and verifies that it is not LocalSystem, a service SID, or an unresolved/ambiguous identity.
+2. Setup enumerates interactive sessions and confirms that the selected account is the intended device owner. If multiple sessions or identities make the selection ambiguous, setup stops for explicit resolution; it must not pick the first row returned by `query session`.
+3. The operator confirms the account/SID. Setup creates the protected registry key and writes the schema version plus owner SID. The write is performed by the trusted elevated component, not by the renderer or ordinary user process.
+4. Setup reads the value back, reopens the key, and verifies the exact DACL and SID. It records a non-secret provisioning audit event (result, timestamp, selected SID, installer version); do not log credentials, pipe keys, or authentication tokens.
+5. Only after provisioning verification may service installation continue. If provisioning fails, abort service installation/startup and do not fall back to authorizing whichever account happens to log on first.
+
+#### Owner change, recovery, and uninstall
+
+- Owner replacement is an explicit administrative maintenance operation, not an automatic response to a different user logging on.
+- Before replacement, stop the service and native helper, revoke all active session authorizations, close all client connections, and rotate the independent pipe-authentication key. Re-run the full owner-selection and token/session validation flow; do not edit the registry value through a normal application setting.
+- Require an explicit confirmation identifying both the old and new SIDs. Record a security audit event without secrets. If the old owner cannot be read or validated, use a documented recovery procedure requiring local administrator control and do not silently overwrite corrupted state.
+- Uninstall must not silently transfer ownership. The product must define whether uninstall removes the owner record; until a separately reviewed reinstall/ownership-transfer workflow exists, retain the record or remove it only as part of a complete service/key cleanup under an explicit administrator action.
+- A service restart must re-read and validate the owner record. A changed or invalid owner SID invalidates all previously cached session authorization.
+
+#### Required negative tests
+
+- Reject a missing owner record, malformed SID, non-SID value type, SYSTEM SID, service SID, and mismatched registry schema.
+- Reject a registry key with inherited/defaulted DACL, extra ACEs, broad principals, or write access for the owner/Users/Authenticated Users.
+- Reject renderer-supplied owner values, environment-variable overrides, command-line overrides, and a caller whose token does not match the authenticated setup bootstrap identity.
+- Reject silent substitution of the UAC-elevated administrator when it differs from the intended interactive owner.
+- Reject a second concurrent Windows user session even when it is an administrator.
+- Verify that owner replacement revokes the previous logon session, closes its connections, rotates the pipe key, and requires fresh token validation.
+- Verify that service restart after owner-record tampering fails closed and emits a non-secret diagnostic/audit event.
+
 ### 4.2.1 Confirmed v0.3 product session policy
 
 The v0.3 product policy is **one personal device owner and one authorized interactive logon session per device**. Multiple simultaneous Windows users are out of scope. This is a personal remote-access client, not a shared workstation or multi-user remote-desktop broker.
