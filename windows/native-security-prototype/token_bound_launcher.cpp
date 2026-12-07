@@ -6,7 +6,7 @@
 #include <aclapi.h>
 #include <wintrust.h>
 #include <softpub.h>
-#include <mscat.h>
+#include <shlobj.h>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -19,8 +19,8 @@
 #pragma comment(lib, "wintrust.lib")
 #pragma comment(lib, "crypt32.lib")
 
-#ifndef YC_DESK_EXPECTED_PUBLISHER
-#define YC_DESK_EXPECTED_PUBLISHER L""
+#ifndef YC_DESK_EXPECTED_SIGNER_SHA256
+#define YC_DESK_EXPECTED_SIGNER_SHA256 L""
 #endif
 
 namespace {
@@ -263,17 +263,37 @@ bool SessionStillMatches(const std::wstring& ownerSid, const Identity& expected)
 }
 
 std::wstring FixedExecutablePath() {
-    wchar_t programFiles[MAX_PATH]{};
-    const DWORD length = GetEnvironmentVariableW(L"ProgramFiles", programFiles, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH) return {};
-    return std::wstring(programFiles) + L"\\YCDesk\\YCDesk.exe";
+    PWSTR programFiles = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, nullptr, &programFiles)) ||
+        !programFiles) return {};
+    std::wstring path = std::wstring(programFiles) + L"\\YCDesk\\YCDesk.exe";
+    CoTaskMemFree(programFiles);
+    return path;
+}
+
+bool ParseExpectedSignerHash(BYTE expected[32]) {
+    const std::wstring value = YC_DESK_EXPECTED_SIGNER_SHA256;
+    if (value.size() != 64) return false;
+    auto nibble = [](wchar_t ch) -> int {
+        if (ch >= L'0' && ch <= L'9') return ch - L'0';
+        if (ch >= L'a' && ch <= L'f') return ch - L'a' + 10;
+        if (ch >= L'A' && ch <= L'F') return ch - L'A' + 10;
+        return -1;
+    };
+    for (size_t i = 0; i < 32; ++i) {
+        const int high = nibble(value[i * 2]);
+        const int low = nibble(value[i * 2 + 1]);
+        if (high < 0 || low < 0) return false;
+        expected[i] = static_cast<BYTE>((high << 4) | low);
+    }
+    return true;
 }
 
 bool VerifySignedExecutable(const std::wstring& path) {
-    // The expected publisher is intentionally a build-time trust anchor.
-    // An empty value disables launching; it must never be supplied by the caller.
-    const std::wstring expectedPublisher = YC_DESK_EXPECTED_PUBLISHER;
-    if (expectedPublisher.empty()) return false;
+    // The signer certificate SHA-256 thumbprint is a build-time trust anchor.
+    // An empty or malformed pin disables launching; callers cannot override it.
+    BYTE expectedHash[32]{};
+    if (!ParseExpectedSignerHash(expectedHash)) return false;
 
     WINTRUST_FILE_INFO fileInfo{};
     fileInfo.cbStruct = sizeof(fileInfo);
@@ -289,21 +309,23 @@ bool VerifySignedExecutable(const std::wstring& path) {
 
     GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
     const LONG status = WinVerifyTrust(nullptr, &policy, &trust);
-    bool publisherMatches = false;
+    bool signerMatches = false;
     if (status == ERROR_SUCCESS) {
         CRYPT_PROVIDER_DATA* provider = WTHelperProvDataFromStateData(trust.hWVTStateData);
         CRYPT_PROVIDER_SGNR* signer = provider ? WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
         CRYPT_PROVIDER_CERT* cert = signer ? WTHelperGetProvCertFromChain(signer, 0) : nullptr;
         if (cert && cert->pCert) {
-            wchar_t subject[512]{};
-            const DWORD chars = CertGetNameStringW(cert->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE,
-                0, nullptr, subject, static_cast<DWORD>(_countof(subject)));
-            publisherMatches = chars > 1 && expectedPublisher == subject;
+            BYTE actualHash[32]{};
+            DWORD hashSize = sizeof(actualHash);
+            signerMatches = CertGetCertificateContextProperty(cert->pCert,
+                CERT_SHA256_HASH_PROP_ID, actualHash, &hashSize) &&
+                hashSize == sizeof(actualHash) &&
+                memcmp(actualHash, expectedHash, sizeof(actualHash)) == 0;
         }
     }
     trust.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust(nullptr, &policy, &trust);
-    return status == ERROR_SUCCESS && publisherMatches;
+    return status == ERROR_SUCCESS && signerMatches;
 }
 
 bool ValidateExecutablePath(const std::wstring& path) {
@@ -403,8 +425,8 @@ int SelfTest() {
     b.authId.LowPart++;
     if (SameIdentity(a, b)) return 3;
     if (!FixedExecutablePath().empty() && FixedExecutablePath().find(L"\\YCDesk\\YCDesk.exe") == std::wstring::npos) return 4;
-    if (std::wstring(YC_DESK_EXPECTED_PUBLISHER).empty()) {
-        std::wcout << L"SELF_TEST_PASS launch_disabled_until_publisher_pin_configured\n";
+    if (std::wstring(YC_DESK_EXPECTED_SIGNER_SHA256).empty()) {
+        std::wcout << L"SELF_TEST_PASS launch_disabled_until_signer_sha256_pin_configured\n";
         return 0;
     }
     std::wcout << L"SELF_TEST_PASS\n";
