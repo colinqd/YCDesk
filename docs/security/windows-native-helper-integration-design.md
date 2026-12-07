@@ -263,6 +263,7 @@ CI unit tests are necessary but insufficient. Record the Windows build number, s
 Do not begin production integration until all of the following are closed:
 
 - Enforce the confirmed v0.3 policy: one provisioned device-owner account and one authorized interactive logon session per device; multiple client connections are allowed only within that session.
+- Implement and review the authenticated setup bootstrap and native owner-record provisioner: resolve the intended interactive token identity, persist and verify the owner SID under a protected machine registry DACL, and test UAC identity continuity plus owner-change revocation/key rotation.
 - Confirm Node/libuv stdio handle inheritance is sufficiently constrained or add a native launcher.
 - Complete junction, mount-point, and concurrent replacement adversarial tests in the ProgramData prototype.
 - Validate the helper startup path, signature policy, and service recovery behavior.
