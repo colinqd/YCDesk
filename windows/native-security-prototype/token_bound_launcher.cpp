@@ -101,6 +101,14 @@ bool IsLocalSystem(HANDLE token) {
         EqualSid(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid, sid);
 }
 
+bool IsLocalSystemSessionZero(HANDLE token) {
+    if (!IsLocalSystem(token)) return false;
+    DWORD sessionId = MAXDWORD;
+    DWORD size = 0;
+    return GetTokenInformation(token, TokenSessionId, &sessionId,
+        sizeof(sessionId), &size) && sessionId == 0;
+}
+
 bool VerifyOwnerKey(HKEY key) {
     PSID owner = nullptr;
     PACL dacl = nullptr;
@@ -538,8 +546,8 @@ int RunLauncher() {
     HANDLE serviceRaw = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &serviceRaw)) return 10;
     Handle serviceToken(serviceRaw);
-    if (!IsLocalSystem(serviceToken.get())) {
-        std::wcerr << L"DENIED LocalSystem_required\n";
+    if (!IsLocalSystemSessionZero(serviceToken.get())) {
+        std::wcerr << L"DENIED LocalSystem_Session0_service_required\n";
         return 11;
     }
 
