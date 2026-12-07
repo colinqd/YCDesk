@@ -94,7 +94,7 @@ Before installing or starting the test service, run the read-only preflight coll
   -OutputPath ".\evidence\ycdesk-vm-harness-preflight.json"
 ```
 
-The report records OS/build metadata, executable SHA-256 hashes, Authenticode summaries, harness-directory SDDL, and existing SCM configuration/security descriptor. The collector creates the output directory when it does not already exist and rejects service names containing characters outside a conservative allowlist. It does not change SCM state or ACLs. Review the full parent-directory ACL chain and effective access separately; the script deliberately labels these as review-required rather than asserting a security PASS. Treat the report as restricted test evidence and redact machine-specific identifiers before sharing it.
+The report records OS/build metadata, executable SHA-256 hashes, Authenticode summaries, the harness directory and each parent directory's SDDL/reparse-point status, and existing SCM configuration/security descriptor. It still does not calculate effective access from inherited ACEs or prove that untrusted principals cannot write/delete through another path; that remains an independent review gate. The collector creates the output directory when it does not already exist and rejects service names containing characters outside a conservative allowlist. It does not change SCM state or ACLs. Review the full parent-directory ACL chain and effective access separately; the script deliberately labels these as review-required rather than asserting a security PASS. Treat the report as restricted test evidence and redact machine-specific identifiers before sharing it.
 
 ## 5. Build and baseline self-tests
 
