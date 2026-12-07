@@ -58,6 +58,12 @@ Build and run its elevated CI/self-test:
 
 The self-test creates a uniquely named temporary HKLM key, applies a protected DACL, verifies that the key owner is Builtin Administrators and that the DACL contains exactly two non-inheritable `KEY_ALL_ACCESS` allow ACEs (LocalSystem and Builtin Administrators), writes a schema-versioned binary SID, reads it back, then verifies rejection of an extra Authenticated Users ACE, a `REG_SZ` SID substitution, and a malformed binary SID length/sub-authority count. The temporary key is deleted afterward. It requires an elevated Windows test process with permission to create and secure HKLM keys.
 
+The read-only verification command checks the production registry key's exact owner, protected DACL, schema version, binary SID structure, and returns the validated owner SID:
+
+    ycdesk-owner-sid-provisioner.exe --verify
+
+It requires an identity permitted to read the protected key (LocalSystem or an elevated local administrator).
+
 An explicit current-session provisioning probe is available:
 
     ycdesk-owner-sid-provisioner.exe --provision-current-session-owner --confirm-sid S-1-...
