@@ -73,3 +73,20 @@ The command derives the process token's User SID and Session ID, requires a non-
 The production registry key is `HKLM\SOFTWARE\YCDesk\Security`. Its protected DACL grants access only to LocalSystem and Builtin Administrators; the owner SID itself is data, not an ACL principal. The registry key owner is Builtin Administrators so the elevated setup operation can establish it without relying on `SeRestorePrivilege`. Ordinary users and the device owner receive no registry write ACE.
 
 **Limitations / release gates:** this is not yet the final installer bootstrap. WTS account-name resolution is a consistency check, not a cryptographic substitute for an authenticated installer bootstrap; local account rename/domain edge cases and all supported Windows builds still need testing. The prototype does not implement a reviewed owner-change/recovery workflow, does not rotate the pipe key, and is not called by service startup. A production rollout must add signed installer integration, authenticated bootstrap provenance, exact registry ACL tests on supported Windows versions, and end-to-end tests under the real install/UAC flows. Failure must leave remote control unavailable; do not fall back to the current process username or the first enumerated session.
+
+
+## WTS session-token identity audit prototype
+
+The fourth executable, \`ycdesk-wts-token-prototype.exe\`, is a read-only identity probe; it does not launch processes or grant access.
+
+Build and run the CI-safe token parser test:
+
+    .\\build\\native-security-prototype\\Release\\ycdesk-wts-token-prototype.exe --self-test
+
+The self-test reads the current process token and requires a valid User SID, exactly one \`SE_GROUP_LOGON_ID\` Logon SID, TokenSessionId, and AuthenticationId LUID.
+
+The privileged audit mode is intentionally separate:
+
+    ycdesk-wts-token-prototype.exe --audit-active-sessions
+
+It refuses to run unless its process token is LocalSystem, enables \`SeTcbPrivilege\` only for WTS session enumeration/token acquisition, calls \`WTSQueryUserToken\` for active non-Session-0 sessions, and reports the four identity fields. It is not a production authorization decision and does not select a device owner, create a process, persist authorization, or implement session lifecycle. It must be exercised in a disposable VM under the actual LocalSystem service identity; hosted CI does not claim that coverage.
