@@ -297,7 +297,7 @@ bool VerifySignedExecutable(const std::wstring& path) {
         if (cert && cert->pCert) {
             wchar_t subject[512]{};
             const DWORD chars = CertGetNameStringW(cert->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE,
-                0, nullptr, subject, static_cast<DWORD>(std::size(subject)));
+                0, nullptr, subject, static_cast<DWORD>(_countof(subject)));
             publisherMatches = chars > 1 && expectedPublisher == subject;
         }
     }
@@ -319,23 +319,17 @@ bool ValidateExecutablePath(const std::wstring& path) {
     return VerifySignedExecutable(path);
 }
 
-bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected) {
+bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
+        HANDLE userToken, PrivilegeScope& tcb) {
     const std::wstring executable = FixedExecutablePath();
     if (!ValidateExecutablePath(executable)) {
         std::wcerr << L"DENIED executable_path_or_publisher_untrusted\n";
         return false;
     }
-    if (!SessionStillMatches(ownerSid, expected)) {
-        std::wcerr << L"DENIED session_changed_before_launch\n";
-        return false;
-    }
-
-    HANDLE tokenRaw = nullptr;
-    if (!WTSQueryUserToken(expected.sessionId, &tokenRaw)) return false;
-    Handle userToken(tokenRaw);
     Identity fresh{};
-    if (!ReadIdentity(userToken.get(), fresh) || !SameIdentity(expected, fresh) ||
-        !SessionStillMatches(ownerSid, expected)) {
+    if (!ReadIdentity(userToken, fresh) || !SameIdentity(expected, fresh) ||
+        !tcb.Enable(SE_TCB_NAME) || !SessionStillMatches(ownerSid, expected) ||
+        !tcb.Restore()) {
         std::wcerr << L"DENIED token_changed_before_process_creation\n";
         return false;
     }
@@ -376,7 +370,10 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected) 
             TerminateProcess(processHandle.get(), ERROR_PROCESS_ABORTED);
             return false;
         }
-        if (!SessionStillMatches(ownerSid, expected)) {
+        const bool tcbEnabled = tcb.Enable(SE_TCB_NAME);
+        const bool sessionMatches = tcbEnabled && SessionStillMatches(ownerSid, expected);
+        const bool tcbRestored = tcb.Restore();
+        if (!sessionMatches || !tcbRestored) {
             std::wcerr << L"REVOKE session_identity_or_lifecycle_changed\n";
             TerminateProcess(processHandle.get(), ERROR_ACCESS_DENIED);
             WaitForSingleObject(processHandle.get(), 5000);
@@ -431,16 +428,22 @@ int RunLauncher() {
         std::wcerr << L"DENIED owner_session_missing_ambiguous_or_unreadable\n";
         return 14;
     }
-    if (!SessionStillMatches(ownerSid, selected)) {
+    HANDLE tokenRaw = nullptr;
+    if (!WTSQueryUserToken(selected.sessionId, &tokenRaw)) return 15;
+    Handle userToken(tokenRaw);
+    Identity fresh{};
+    if (!ReadIdentity(userToken.get(), fresh) || !SameIdentity(selected, fresh) ||
+        !SessionStillMatches(ownerSid, selected)) {
         std::wcerr << L"DENIED owner_session_changed_during_selection\n";
-        return 15;
+        return 16;
     }
     if (!tcb.Restore()) {
         std::wcerr << L"DENIED SeTcbPrivilege_restore_failed\n";
-        return 16;
+        return 17;
     }
-    // Process creation privileges are enabled only in LaunchAndSupervise.
-    return LaunchAndSupervise(ownerSid, selected) ? 0 : 17;
+    // Keep the selected primary token open; briefly re-enable SeTcbPrivilege
+    // only for the immediate pre-launch check and periodic lifecycle checks.
+    return LaunchAndSupervise(ownerSid, selected, userToken.get(), tcb) ? 0 : 18;
 }
 } // namespace
 
