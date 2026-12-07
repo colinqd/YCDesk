@@ -13,6 +13,7 @@
 #include <memory>
 #include <cstddef>
 #include <cstring>
+#include <cwchar>
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "wtsapi32.lib")
