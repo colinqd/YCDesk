@@ -26,3 +26,15 @@ target_compile_features(ycdesk-wts-token-prototype PRIVATE cxx_std_17)
 target_compile_definitions(ycdesk-wts-token-prototype PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(ycdesk-wts-token-prototype PRIVATE /W4 /WX /permissive-)
 target_link_libraries(ycdesk-wts-token-prototype PRIVATE advapi32 wtsapi32)
+
+# The publisher subject is a compile-time trust anchor. Empty by default:
+# the launcher builds and self-tests, but refuses to launch any executable.
+set(YC_DESK_EXPECTED_PUBLISHER "" CACHE STRING "Exact Authenticode signer display name required by the native launcher")
+
+add_executable(ycdesk-token-bound-launcher token_bound_launcher.cpp)
+target_compile_features(ycdesk-token-bound-launcher PRIVATE cxx_std_17)
+target_compile_definitions(ycdesk-token-bound-launcher PRIVATE
+  UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+  "YC_DESK_EXPECTED_PUBLISHER=L\\\"${YC_DESK_EXPECTED_PUBLISHER}\\\"")
+target_compile_options(ycdesk-token-bound-launcher PRIVATE /W4 /WX /permissive-)
+target_link_libraries(ycdesk-token-bound-launcher PRIVATE advapi32 wtsapi32 userenv wintrust crypt32)
