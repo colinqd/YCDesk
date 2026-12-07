@@ -268,6 +268,18 @@ bool ApplyProtectedRegistrySecurity(HKEY key) {
     return VerifyProtectedRegistryKey(key);
 }
 
+bool IsWellFormedSidBuffer(const ByteBuffer& bytes) {
+    constexpr size_t headerSize = FIELD_OFFSET(SID, SubAuthority);
+    if (bytes.size() < headerSize || bytes.size() > SECURITY_MAX_SID_SIZE) return false;
+    const BYTE subAuthorityCount = bytes[1];
+    if (subAuthorityCount > SID_MAX_SUB_AUTHORITIES) return false;
+    const size_t expectedSize = headerSize +
+        static_cast<size_t>(subAuthorityCount) * sizeof(DWORD);
+    return bytes.size() == expectedSize && IsValidSid(
+        const_cast<BYTE*>(bytes.data())) == TRUE &&
+        GetLengthSid(const_cast<BYTE*>(bytes.data())) == bytes.size();
+}
+
 bool ReadOwnerRecord(HKEY key, ByteBuffer& ownerSid) {
     if (!VerifyProtectedRegistryKey(key)) return false;
 
@@ -284,15 +296,15 @@ bool ReadOwnerRecord(HKEY key, ByteBuffer& ownerSid) {
     type = 0;
     size = 0;
     if (RegQueryValueExW(key, kOwnerSidValue, nullptr, &type, nullptr, &size) != ERROR_SUCCESS ||
-        type != REG_BINARY || size < 8) {
+        type != REG_BINARY || size < FIELD_OFFSET(SID, SubAuthority) ||
+        size > SECURITY_MAX_SID_SIZE) {
         std::wcerr << L"Owner SID value is missing or has the wrong registry type/size.\n";
         return false;
     }
 
     ownerSid.resize(size);
     if (RegQueryValueExW(key, kOwnerSidValue, nullptr, &type, ownerSid.data(), &size) != ERROR_SUCCESS ||
-        type != REG_BINARY || !IsValidSid(ownerSid.data()) ||
-        GetLengthSid(ownerSid.data()) != size) {
+        type != REG_BINARY || !IsWellFormedSidBuffer(ownerSid)) {
         ownerSid.clear();
         std::wcerr << L"Owner SID value is malformed.\n";
         return false;
@@ -360,6 +372,17 @@ bool ProvisionCurrentSessionOwner(const std::wstring& confirmedSid) {
         return false;
     }
 
+    // Re-check after the interactive prompt so a logoff/user switch during
+    // operator confirmation cannot silently change the selected session owner.
+    ByteBuffer revalidatedSid;
+    std::wstring revalidatedSidText;
+    if (!GetCurrentInteractiveOwnerSid(revalidatedSid, revalidatedSidText) ||
+        _wcsicmp(revalidatedSidText.c_str(), actualSid.c_str()) != 0 ||
+        !EqualSid(revalidatedSid.data(), ownerSid.data())) {
+        std::wcerr << L"Interactive session identity changed during confirmation; refusing provisioning.\n";
+        return false;
+    }
+
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     if (!BuildProtectedSecurityDescriptor(descriptor)) {
         PrintError(L"Build registry security descriptor");
@@ -380,7 +403,13 @@ bool ProvisionCurrentSessionOwner(const std::wstring& confirmedSid) {
 
     bool ok = false;
     if (disposition == REG_CREATED_NEW_KEY) {
-        ok = ApplyProtectedRegistrySecurity(key) &&
+        ByteBuffer commitSid;
+        std::wstring commitSidText;
+        const bool sessionStillMatches =
+            GetCurrentInteractiveOwnerSid(commitSid, commitSidText) &&
+            _wcsicmp(commitSidText.c_str(), actualSid.c_str()) == 0 &&
+            EqualSid(commitSid.data(), ownerSid.data());
+        ok = sessionStillMatches && ApplyProtectedRegistrySecurity(key) &&
             WriteNewOwnerRecord(key, ownerSid);
     } else {
         ok = VerifyProtectedRegistryKey(key);
@@ -446,6 +475,18 @@ bool RunSelfTest() {
             key, kOwnerSidValue, 0, REG_SZ,
             reinterpret_cast<const BYTE*>(fakeSid),
             static_cast<DWORD>(sizeof(fakeSid)));
+        ByteBuffer rejected;
+        ok = tamper == ERROR_SUCCESS && !ReadOwnerRecord(key, rejected);
+    }
+    if (ok) {
+        // A malicious binary SID length/count pair must be rejected before
+        // IsValidSid/GetLengthSid can inspect beyond the allocated buffer.
+        BYTE malformedSid[12]{};
+        malformedSid[0] = SID_REVISION;
+        malformedSid[1] = SID_MAX_SUB_AUTHORITIES;
+        const LONG tamper = RegSetValueExW(
+            key, kOwnerSidValue, 0, REG_BINARY,
+            malformedSid, sizeof(malformedSid));
         ByteBuffer rejected;
         ok = tamper == ERROR_SUCCESS && !ReadOwnerRecord(key, rejected);
     }
