@@ -73,6 +73,27 @@ DWORD WINAPI HandlerEx(DWORD control, DWORD, void*, void*) {
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
+// A process that has not entered the Job Object is not covered by
+// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE. Keep its primary thread suspended and
+// do not report service termination until the process handle is signaled.
+bool TerminateUnassignedProcessAndWait(HANDLE process, DWORD exitCode) {
+    for (;;) {
+        const DWORD state = WaitForSingleObject(process, 0);
+        if (state == WAIT_OBJECT_0) return true;
+        if (state == WAIT_FAILED) return false;
+
+        if (TerminateProcess(process, exitCode)) {
+            return WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0;
+        }
+
+        // ERROR_ACCESS_DENIED can mean the process is already terminating.
+        // Re-check its handle; if it is still live, retry rather than treating
+        // closing an unrelated Job Object as a cleanup guarantee.
+        if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0) return true;
+        Sleep(50);
+    }
+}
+
 bool GetSiblingLauncher(std::wstring& launcher, std::wstring& directory) {
     std::vector<wchar_t> module(32768);
     const DWORD length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
@@ -147,9 +168,16 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
     }
     if (!AssignProcessToJobObject(job, process.hProcess)) {
         const DWORD error = GetLastError();
-        TerminateProcess(process.hProcess, error);
-        CloseHandle(job); // KILL_ON_JOB_CLOSE is the final cleanup guarantee.
-        WaitForSingleObject(process.hProcess, INFINITE);
+        // Assignment failed: this process is NOT in the job. Terminate it
+        // while its primary thread is still suspended and wait for its handle.
+        // Only then may the service release its process handle and stop.
+        const bool terminated = TerminateUnassignedProcessAndWait(process.hProcess, error);
+        CloseHandle(job); // No child was assigned; this only closes the empty job.
+        if (!terminated) {
+            // Do not claim SERVICE_STOPPED while an untracked process may remain.
+            ReportStatus(SERVICE_STOP_PENDING, ERROR_PROCESS_ABORTED, 10000);
+            return;
+        }
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
         ReportStatus(SERVICE_STOPPED, error);
