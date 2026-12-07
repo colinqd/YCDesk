@@ -246,15 +246,13 @@ bool ApplyProtectedRegistrySecurity(HKEY key) {
     const bool parsed = GetSecurityDescriptorDacl(
         descriptor, &present, &dacl, &defaulted) && present && !defaulted;
 
-    BYTE systemBuffer[SECURITY_MAX_SID_SIZE]{};
-    DWORD systemSize = sizeof(systemBuffer);
     BYTE adminsBuffer[SECURITY_MAX_SID_SIZE]{};
     DWORD adminsSize = sizeof(adminsBuffer);
-    const bool systemOk = CreateWellKnownSid(
+    const bool adminsOk = CreateWellKnownSid(
         WinBuiltinAdministratorsSid, nullptr, adminsBuffer, &adminsSize);
 
     DWORD status = ERROR_INVALID_SECURITY_DESCR;
-    if (parsed && systemOk) {
+    if (parsed && adminsOk) {
         status = SetSecurityInfo(
             key, SE_REGISTRY_KEY,
             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
