@@ -78,6 +78,20 @@ jobs:
         run: .\\build\\native-security-prototype\\Release\\ycdesk-token-bound-launcher.exe --self-test
       - name: Run LocalSystem VM service host self-test (non-privileged mode)
         run: .\\build\\native-security-prototype\\Release\\ycdesk-vm-acceptance-service.exe --self-test
+      - name: Parse LocalSystem VM preflight PowerShell script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            "windows/native-security-prototype/Test-YCDeskVmHarnessPreflight.ps1",
+            [ref]$tokens,
+            [ref]$parseErrors
+          ) | Out-Null
+          if ($parseErrors.Count -gt 0) {
+            $parseErrors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
       - name: Build and stage Windows Credential Provider
         run: node windows/build-credential-provider.js
       - name: Run Windows unit tests
