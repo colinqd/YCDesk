@@ -405,7 +405,7 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
             &jobLimits, sizeof(jobLimits))) return false;
 
     LPVOID environment = nullptr;
-    if (!CreateEnvironmentBlock(&environment, userToken.get(), FALSE)) return false;
+    if (!CreateEnvironmentBlock(&environment, userToken, FALSE)) return false;
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -417,7 +417,7 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
     }
     const std::wstring workingDirectory = executable.substr(0, separator);
     PROCESS_INFORMATION process{};
-    const BOOL created = CreateProcessAsUserW(userToken.get(), executable.c_str(),
+    const BOOL created = CreateProcessAsUserW(userToken, executable.c_str(),
         nullptr, nullptr, nullptr, FALSE,
         CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED,
         environment, workingDirectory.c_str(), &startup, &process);
