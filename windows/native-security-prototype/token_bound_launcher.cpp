@@ -375,14 +375,14 @@ bool ValidateExecutablePath(const std::wstring& path) {
 }
 
 bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
-        HANDLE userToken, PrivilegeScope& tcb) {
+        Handle& userToken, PrivilegeScope& tcb) {
     const std::wstring executable = FixedExecutablePath();
     if (!ValidateExecutablePath(executable)) {
         std::wcerr << L"DENIED executable_path_or_publisher_untrusted\n";
         return false;
     }
     Identity fresh{};
-    if (!ReadIdentity(userToken, fresh) || !SameIdentity(expected, fresh) ||
+    if (!ReadIdentity(userToken.get(), fresh) || !SameIdentity(expected, fresh) ||
         !tcb.Enable(SE_TCB_NAME) || !SessionStillMatches(ownerSid, expected) ||
         !tcb.Restore()) {
         std::wcerr << L"DENIED token_changed_before_process_creation\n";
@@ -405,7 +405,7 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
             &jobLimits, sizeof(jobLimits))) return false;
 
     LPVOID environment = nullptr;
-    if (!CreateEnvironmentBlock(&environment, userToken, FALSE)) return false;
+    if (!CreateEnvironmentBlock(&environment, userToken.get(), FALSE)) return false;
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -417,7 +417,7 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
     }
     const std::wstring workingDirectory = executable.substr(0, separator);
     PROCESS_INFORMATION process{};
-    const BOOL created = CreateProcessAsUserW(userToken, executable.c_str(),
+    const BOOL created = CreateProcessAsUserW(userToken.get(), executable.c_str(),
         nullptr, nullptr, nullptr, FALSE,
         CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED,
         environment, workingDirectory.c_str(), &startup, &process);
@@ -426,6 +426,7 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
         std::wcerr << L"CreateProcessAsUser_failed " << GetLastError() << L"\n";
         return false;
     }
+    userToken.reset();
     Handle processHandle(process.hProcess);
     Handle threadHandle(process.hThread);
     const bool assignRestored = assignPrivilege.Restore();
@@ -459,6 +460,7 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
         std::wcerr << L"DENIED child_process_identity_mismatch\n";
         return false;
     }
+    childToken.reset();
 
     // The child remains suspended while the complete WTS owner-session set is
     // checked again after process creation, closing the create/logoff race window.
@@ -582,7 +584,7 @@ int RunLauncher() {
     }
     // Keep the selected primary token open; briefly re-enable SeTcbPrivilege
     // only for the immediate pre-launch check and periodic lifecycle checks.
-    return LaunchAndSupervise(ownerSid, selected, userToken.get(), tcb) ? 0 : 18;
+    return LaunchAndSupervise(ownerSid, selected, userToken, tcb) ? 0 : 18;
 }
 } // namespace
 
