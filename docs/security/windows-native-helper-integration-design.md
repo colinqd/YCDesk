@@ -174,6 +174,47 @@ After connection, the helper must:
 
 PID or executable path alone is not authorization. Do not request token delegation. The existing independent 256-bit pipe key remains a second authentication layer; it must never be derived from or replaced by the signaling token. Use fresh nonces, constant-time HMAC comparison, replay protection, bounded authentication time, and bounded pending/authenticated client counts.
 
+### 4.4 Token-bound interactive Electron launcher
+
+The current service callback in `windows/service/service-daemon.js` calls `child_process.exec()` after the best-effort Node session monitor reports logon. Because the caller is the LocalSystem service in Session 0, this does not create an interactive desktop process. The callback must not be treated as a working UI launch path.
+
+The replacement is a narrowly scoped native launcher owned by the LocalSystem service. It is not a general-purpose process broker and must not accept an arbitrary executable path, command line, working directory, environment block, or caller-selected token.
+
+#### Authorization and token acquisition
+
+1. Load and validate the provisioned owner SID from `HKLM\\SOFTWARE\\YCDesk\\Security` using the exact registry owner/DACL/schema checks in section 4.2.1. Never accept an owner SID from Node, Electron, a command-line argument, or an environment variable.
+2. Enumerate WTS sessions through the Terminal Services APIs. Consider only sessions in the explicitly supported interactive state. Do not use `query session` output as an authorization source.
+3. Enforce the v0.3 single-session policy: exactly one eligible active interactive session may match the provisioned owner SID. If zero or more than one match exists, do not launch. A different user's active session is not a fallback.
+4. Obtain the session primary token using `WTSQueryUserToken` from the LocalSystem service context. Enable `SeTcbPrivilege` only around the narrow WTS token-query operation, verify it is present/enabled, and restore the previous privilege state on every path. If token acquisition fails, stop.
+5. Query the token's User SID, unique `SE_GROUP_LOGON_ID` Logon SID, TokenSessionId, and `TokenStatistics.AuthenticationId`. Require User SID equality with the provisioned owner SID and TokenSessionId equality with the enumerated WTS session ID. Reject missing/multiple Logon SID values, Session 0, SYSTEM, service identities, and inconsistent token/session state.
+6. Re-query the session state and token identity immediately before launch. Bind the launched process record to User SID, Logon SID, Session ID, Authentication LUID, and process handle. A Session ID alone is never a stable authorization key.
+
+The launcher must not impersonate the owner token in the LocalSystem service thread. It must pass the validated primary token directly to `CreateProcessAsUserW`.
+
+#### Process creation
+
+- Resolve the Electron executable only from the trusted machine installation root recorded by the installer. Canonicalize the path, reject reparse points and user-writable ancestors, and verify the expected Authenticode publisher before launch.
+- Use a fixed executable and fixed, reviewed argument set. Do not accept renderer-provided arguments or shell fragments; never use `cmd.exe`, PowerShell, `ShellExecute`, or string concatenation to launch the UI.
+- Create the environment with `CreateEnvironmentBlock` for the validated user token, pass `winsta0\\default` as the desktop, and use `CREATE_UNICODE_ENVIRONMENT`. Handle token privileges required by `CreateProcessAsUserW` narrowly and restore prior privilege state.
+- Set the trusted installation directory as the working directory. Do not inherit service handles, credentials, pipe keys, or arbitrary inheritable handles into Electron. Use an explicit handle allowlist or a dedicated native launcher process if the service runtime cannot guarantee this.
+- Close the environment block and all token/process/thread handles on every path. Retain only the process handle and immutable session identity needed for lifecycle monitoring.
+- Treat already-running UI detection as advisory only. A process is reusable only if its process token and session tuple are freshly verified against the current authorization; executable name or PID alone is insufficient.
+
+#### Lifecycle and failure behavior
+
+- On WTS logoff, session termination, owner change, disconnect policy transition, or any mismatch in the identity tuple, revoke the session authorization, close the session pipe endpoint, and terminate only the YCDesk UI process bound to that exact process handle/session tuple.
+- On fast-user-switching or RDP transitions, re-enumerate and revalidate. Do not launch a second owner session while another owner session remains authorized.
+- If the UI exits, do not repeatedly relaunch in a tight loop. Use bounded backoff and require a fresh active-session/token validation before every retry.
+- Any failure in owner-record validation, WTS enumeration, token query, SID extraction, privilege adjustment, executable verification, environment creation, or process creation leaves the UI unlaunched and the remote-control endpoint unavailable. There is no Session 0 or current-process-token fallback.
+
+#### Prototype acceptance tests
+
+The standalone prototype must be tested on Windows CI and on a real LocalSystem service VM. Tests must cover: no active session; one owner session; a different active user; two simultaneous owner sessions; Session ID reuse with a different Authentication LUID; missing/ambiguous Logon SID; unavailable `SeTcbPrivilege`; WTS token query failure; session switch between discovery and launch; untrusted/reparse executable path; invalid signer; environment creation failure; process creation failure; handle-inheritance audit; and logoff immediately before and after process creation. The hosted CI test must not claim LocalSystem/WTSQueryUserToken coverage unless the runner actually executes under that service identity.
+
+#### Integration boundary
+
+Do not wire the launcher into `handleUserLogon()` until the standalone prototype passes the token, path, handle-inheritance, and lifecycle tests. Once integrated, replace the current `exec()` path atomically; do not leave a fallback branch that launches Electron from Session 0. The Node session monitor may request a refresh, but only the native launcher may decide whether the token-bound launch is authorized.
+
 ## 5. Helper-to-Node application protocol
 
 Preserve the existing Electron-to-service wire protocol initially so that the client does not need a simultaneous migration. The helper owns the OS pipe and validates the existing HMAC handshake and binary frame structure before translating requests into the private stdio protocol.
@@ -279,7 +320,7 @@ Do not begin production integration until all of the following are closed:
 - Complete junction, mount-point, and concurrent replacement adversarial tests in the ProgramData prototype.
 - Validate the helper startup path, signature policy, and service recovery behavior.
 - Review the existing ProgramData file callers and approve the exact broker operation allowlist.
-- Complete real Windows LocalSystem/session tests.\n- Design and validate a secure interactive-session Electron launch mechanism; do not rely on `child_process.exec()` from Session 0.
+- Complete real Windows LocalSystem/session tests.\n- Implement and validate the standalone token-bound interactive Electron launcher described in section 4.4; do not rely on `child_process.exec()` from Session 0.
 - Approve a rollback plan that never re-enables the legacy pipe implicitly.
 
 Until then, PR #12 remains blocked on the OS-level pipe DACL and ProgramData handle boundary. PR #14 remains a design/prototype PR and must stay Draft.
