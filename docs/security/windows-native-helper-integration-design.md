@@ -133,7 +133,18 @@ The device-owner identity is an authorization anchor, not a secret. It must be p
 - Verify that owner replacement revokes the previous logon session, closes its connections, rotates the pipe key, and requires fresh token validation.
 - Verify that service restart after owner-record tampering fails closed and emits a non-secret diagnostic/audit event.
 
-### 4.2.2 Confirmed v0.3 product session policy
+### 4.2.2 Owner SID provisioner prototype status
+
+An isolated Windows-only prototype now exists at `windows/native-security-prototype/owner_sid_provisioner.cpp`, built as `ycdesk-owner-sid-provisioner.exe`. It provides two narrowly scoped operations:
+
+- `--self-test`: creates a unique temporary HKLM key, applies a protected DACL with exactly LocalSystem and Builtin Administrators allow ACEs, verifies the key owner and exact ACL, writes a schema-versioned binary SID, reads it back, and confirms a `REG_SZ` substitution is rejected.
+- `--provision-current-session-owner --confirm-sid S-1-...`: derives the current process token SID and session ID, requires a non-Session-0 active WTS session, resolves the WTS account name to a SID and requires equality with the process token, requires an interactive typed confirmation, and refuses to overwrite an existing key/record.
+
+The prototype deliberately fails if the elevated process identity differs from the active interactive session identity, which is intended to reject alternate-credential UAC elevation. The registry key is `HKLM\\SOFTWARE\\YCDesk\\Security`; its protected DACL grants `KEY_ALL_ACCESS` only to LocalSystem and Builtin Administrators, and its owner is Builtin Administrators.
+
+This is **not yet the production installer bootstrap or service authorization implementation**. WTS account-name-to-SID resolution is a consistency check, not a replacement for authenticated installer bootstrap provenance. Owner-change/recovery, pipe-key rotation, service-start validation, signed installer integration, and end-to-end UAC/LocalSystem tests are not implemented. The prototype must remain isolated until those gates are completed. CI self-test success, when obtained, proves only the registry prototype behavior on the hosted runner.
+
+### 4.2.3 Confirmed v0.3 product session policy
 
 The v0.3 product policy is **one personal device owner and one authorized interactive logon session per device**. Multiple simultaneous Windows users are out of scope. This is a personal remote-access client, not a shared workstation or multi-user remote-desktop broker.
 
