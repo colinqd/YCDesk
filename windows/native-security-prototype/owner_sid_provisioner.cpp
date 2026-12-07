@@ -426,6 +426,27 @@ bool ProvisionCurrentSessionOwner(const std::wstring& confirmedSid) {
     return ok;
 }
 
+bool VerifyProvisionedOwner() {
+    HKEY key = nullptr;
+    const LONG status = RegOpenKeyExW(
+        HKEY_LOCAL_MACHINE, kOwnerRegistryPath, 0,
+        KEY_QUERY_VALUE | READ_CONTROL, &key);
+    if (status != ERROR_SUCCESS) {
+        PrintError(L"Open owner registry key", static_cast<DWORD>(status));
+        return false;
+    }
+
+    ByteBuffer ownerSid;
+    const bool valid = ReadOwnerRecord(key, ownerSid);
+    RegCloseKey(key);
+    if (!valid) return false;
+
+    std::wstring ownerText;
+    if (!SidToString(ownerSid.data(), ownerText)) return false;
+    std::wcout << L"Verified device owner SID: " << ownerText << L"\n";
+    return true;
+}
+
 bool RunSelfTest() {
     GUID id{};
     if (CoCreateGuid(&id) != S_OK) {
@@ -532,6 +553,9 @@ int wmain(int argc, wchar_t** argv) {
     if (argc == 2 && _wcsicmp(argv[1], L"--self-test") == 0) {
         return RunSelfTest() ? 0 : 1;
     }
+    if (argc == 2 && _wcsicmp(argv[1], L"--verify") == 0) {
+        return VerifyProvisionedOwner() ? 0 : 1;
+    }
     if (argc == 4 &&
         _wcsicmp(argv[1], L"--provision-current-session-owner") == 0 &&
         _wcsicmp(argv[2], L"--confirm-sid") == 0) {
@@ -541,6 +565,7 @@ int wmain(int argc, wchar_t** argv) {
     std::wcerr
         << L"Usage:\n"
         << L"  ycdesk-owner-sid-provisioner.exe --self-test\n"
+        << L"  ycdesk-owner-sid-provisioner.exe --verify\n"
         << L"  ycdesk-owner-sid-provisioner.exe --provision-current-session-owner "
            L"--confirm-sid S-1-...\n";
     return 2;
