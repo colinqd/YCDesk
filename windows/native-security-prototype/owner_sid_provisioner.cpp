@@ -454,6 +454,30 @@ bool RunSelfTest() {
     }
 
     bool ok = ApplyProtectedRegistrySecurity(key);
+    if (ok) {
+        // An otherwise valid DACL with an extra broad principal must fail.
+        PSECURITY_DESCRIPTOR broadened = nullptr;
+        const bool built = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;AU)",
+            SDDL_REVISION_1, &broadened, nullptr) == TRUE;
+        BOOL present = FALSE;
+        BOOL defaulted = FALSE;
+        PACL broadenedDacl = nullptr;
+        const bool parsed = built && GetSecurityDescriptorDacl(
+            broadened, &present, &broadenedDacl, &defaulted) &&
+            present && !defaulted;
+        DWORD status = ERROR_INVALID_SECURITY_DESCR;
+        if (parsed) {
+            status = SetSecurityInfo(
+                key, SE_REGISTRY_KEY,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                nullptr, nullptr, broadenedDacl, nullptr);
+        }
+        if (broadened != nullptr) LocalFree(broadened);
+        ok = status == ERROR_SUCCESS && !VerifyProtectedRegistryKey(key);
+        ok = ok && ApplyProtectedRegistrySecurity(key);
+    }
+
     LPWSTR testSidText = nullptr;
     if (ok) ok = ConvertStringSidToSidW(
         L"S-1-5-21-111111111-222222222-333333333-1001", &testSidText) == TRUE;
