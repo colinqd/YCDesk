@@ -429,6 +429,24 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
         std::wcerr << L"DENIED process_job_assignment_failed\n";
         return false;
     }
+
+    HANDLE childTokenRaw = nullptr;
+    if (!OpenProcessToken(processHandle.get(), TOKEN_QUERY, &childTokenRaw)) {
+        TerminateProcess(processHandle.get(), ERROR_ACCESS_DENIED);
+        WaitForSingleObject(processHandle.get(), 5000);
+        std::wcerr << L"DENIED child_process_token_unavailable\n";
+        return false;
+    }
+    Handle childToken(childTokenRaw);
+    Identity childIdentity{};
+    if (!ReadIdentity(childToken.get(), childIdentity) ||
+        !SameIdentity(childIdentity, expected)) {
+        TerminateProcess(processHandle.get(), ERROR_ACCESS_DENIED);
+        WaitForSingleObject(processHandle.get(), 5000);
+        std::wcerr << L"DENIED child_process_identity_mismatch\n";
+        return false;
+    }
+
     // The child remains suspended while the complete WTS owner-session set is
     // checked again after process creation, closing the create/logoff race window.
     const bool tcbEnabledAfterCreate = tcb.Enable(SE_TCB_NAME);
