@@ -13,6 +13,7 @@ SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
 SERVICE_STATUS g_status{};
 HANDLE g_stopEvent = nullptr;
 HANDLE g_childProcess = nullptr;
+SRWLOCK g_stateLock = SRWLOCK_INIT;
 
 bool IsLocalSystemSessionZero() {
     HANDLE token = nullptr;
@@ -37,7 +38,7 @@ bool IsLocalSystemSessionZero() {
     return isSystem && gotSession && sessionId == 0;
 }
 
-void ReportStatus(DWORD state, DWORD win32Exit = NO_ERROR, DWORD waitHint = 0) {
+void ReportStatusLocked(DWORD state, DWORD win32Exit = NO_ERROR, DWORD waitHint = 0) {
     if (!g_statusHandle) return;
     g_status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     g_status.dwCurrentState = state;
@@ -49,12 +50,26 @@ void ReportStatus(DWORD state, DWORD win32Exit = NO_ERROR, DWORD waitHint = 0) {
     SetServiceStatus(g_statusHandle, &g_status);
 }
 
+void ReportStatus(DWORD state, DWORD win32Exit = NO_ERROR, DWORD waitHint = 0) {
+    AcquireSRWLockExclusive(&g_stateLock);
+    ReportStatusLocked(state, win32Exit, waitHint);
+    ReleaseSRWLockExclusive(&g_stateLock);
+}
+
 DWORD WINAPI HandlerEx(DWORD control, DWORD, void*, void*) {
-    if ((control == SERVICE_CONTROL_STOP || control == SERVICE_CONTROL_SHUTDOWN) && g_stopEvent) {
-        ReportStatus(SERVICE_STOP_PENDING, NO_ERROR, 10000);
-        SetEvent(g_stopEvent);
+    AcquireSRWLockExclusive(&g_stateLock);
+    if (control == SERVICE_CONTROL_INTERROGATE) {
+        if (g_statusHandle) SetServiceStatus(g_statusHandle, &g_status);
+        ReleaseSRWLockExclusive(&g_stateLock);
         return NO_ERROR;
     }
+    if ((control == SERVICE_CONTROL_STOP || control == SERVICE_CONTROL_SHUTDOWN) && g_stopEvent) {
+        SetEvent(g_stopEvent);
+        ReportStatusLocked(SERVICE_STOP_PENDING, NO_ERROR, 10000);
+        ReleaseSRWLockExclusive(&g_stateLock);
+        return NO_ERROR;
+    }
+    ReleaseSRWLockExclusive(&g_stateLock);
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
@@ -174,9 +189,13 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
     GetExitCodeProcess(g_childProcess, &childExit);
     CloseHandle(g_childProcess);
     g_childProcess = nullptr;
-    CloseHandle(g_stopEvent);
-    g_stopEvent = nullptr;
-    ReportStatus(SERVICE_STOPPED, wait == WAIT_OBJECT_0 ? NO_ERROR : childExit);
+    AcquireSRWLockExclusive(&g_stateLock);
+    if (g_stopEvent) {
+        CloseHandle(g_stopEvent);
+        g_stopEvent = nullptr;
+    }
+    ReportStatusLocked(SERVICE_STOPPED, wait == WAIT_OBJECT_0 ? NO_ERROR : childExit);
+    ReleaseSRWLockExclusive(&g_stateLock);
 }
 
 int SelfTest() {
