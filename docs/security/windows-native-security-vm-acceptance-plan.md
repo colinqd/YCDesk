@@ -84,6 +84,9 @@ The host's SCM stop handler signals its service thread; the service thread termi
 
 The CI `--self-test` only checks the fixed sibling path construction. It does not test SCM registration, LocalSystem token state, WTS APIs, process launch, or desktop interaction.
 
+**Critical harness trust limitation — not enforced by current code:** the service host currently derives the launcher path from its own image path and calls `CreateProcessW` without validating the host image, launcher file, harness directory, or every parent directory's effective write/delete permissions. It also does not reject reparse points or pin the launcher binary hash/signature. A fixed sibling path is not a trust boundary if an untrusted principal can replace the sibling or redirect a path component. Therefore, the current host must be used only in a disposable VM after an independent administrator verifies the complete directory ACL chain, service image path/DACL, and both binary hashes; never place it in a user-writable, shared, downloaded, temporary, or portable directory. The preflight collector is evidence-only and does not establish this condition. **This is a blocker to treating the harness as self-protecting and a hard stop for any production reuse.** Before any broader use, implement handle-based path validation, reject reparse points, verify a protected installation root and effective access for all parent components, and bind process creation to the validated file identity so verification cannot be bypassed by replacement between check and launch. Add negative tests for standard-user replacement/rename attempts and path redirection.
+
+
 Additional host-specific negative cases: (a) missing or renamed sibling launcher; (b) inaccessible or replaced host directory; (c) failure to create/configure the Job Object; (d) launcher process creation failure; (e) Job Object assignment failure; (f) `ResumeThread` failure; (g) SCM stop immediately after the service reports RUNNING; (h) launcher exits before or during stop; and (i) forced host termination. Confirm no suspended or orphaned launcher remains. The current host has no structured audit log, so capture PID, exit status, executable hashes, SCM transitions, and timestamps with an independent trusted observer.
 
 Before installing or starting the test service, run the read-only preflight collector from an elevated PowerShell window after copying the exact build outputs into the protected harness directory:
@@ -256,6 +259,7 @@ Do not include passwords, DPAPI plaintext, signaling tokens, pipe keys, private 
 The native boundary is not eligible for production integration until all applicable items are closed:
 
 - [ ] Test-only LocalSystem service host is implemented and reviewed.
+- [ ] Test harness host/launcher path trust is enforced in code (not merely described by preflight evidence); parent-directory replacement and reparse-point attacks are rejected.
 - [ ] LS-01 through LS-15 pass on each supported Windows build.
 - [ ] SES lifecycle cases pass using event-driven service notifications, not periodic polling.
 - [ ] One-owner / one-interactive-session policy is enforced; multiple clients are tested only inside that same session.
