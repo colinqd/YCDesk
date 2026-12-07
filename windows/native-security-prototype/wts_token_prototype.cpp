@@ -159,6 +159,19 @@ bool RunSelectionLogicSelfTests() {
             selected, matches) || matches != 2) {
         return false;
     }
+
+    TokenIdentity changed = owner;
+    changed.userSid = other.userSid;
+    if (SameIdentity(owner, changed)) return false;
+    changed = owner;
+    changed.logonSid = secondOwnerSession.logonSid;
+    if (SameIdentity(owner, changed)) return false;
+    changed = owner;
+    changed.sessionId += 1;
+    if (SameIdentity(owner, changed)) return false;
+    changed = owner;
+    changed.authenticationId.LowPart += 1;
+    if (SameIdentity(owner, changed)) return false;
     return true;
 }
 
