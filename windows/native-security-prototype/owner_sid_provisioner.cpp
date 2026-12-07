@@ -208,13 +208,29 @@ bool VerifyProtectedRegistryKey(HKEY key) {
             break;
         }
         const auto* header = static_cast<const ACE_HEADER*>(rawAce);
-        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0) {
+        constexpr size_t aceSidOffset = FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart);
+        constexpr size_t sidHeaderSize = FIELD_OFFSET(SID, SubAuthority);
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0 ||
+            header->AceSize < aceSidOffset + sidHeaderSize) {
             valid = false;
             break;
         }
         const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(rawAce);
-        PSID aceSid = const_cast<DWORD*>(&ace->SidStart);
-        if (ace->Mask != KEY_ALL_ACCESS || !IsValidSid(aceSid)) {
+        const auto* aceSidBytes = reinterpret_cast<const BYTE*>(&ace->SidStart);
+        const BYTE subAuthorityCount = aceSidBytes[1];
+        if (subAuthorityCount > SID_MAX_SUB_AUTHORITIES) {
+            valid = false;
+            break;
+        }
+        const size_t sidLength = sidHeaderSize +
+            static_cast<size_t>(subAuthorityCount) * sizeof(DWORD);
+        if (header->AceSize != aceSidOffset + sidLength) {
+            valid = false;
+            break;
+        }
+        PSID aceSid = const_cast<BYTE*>(aceSidBytes);
+        if (ace->Mask != KEY_ALL_ACCESS || !IsValidSid(aceSid) ||
+            static_cast<size_t>(GetLengthSid(aceSid)) != sidLength) {
             valid = false;
             break;
         }
