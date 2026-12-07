@@ -7,6 +7,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <utility>
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "wtsapi32.lib")
@@ -121,7 +122,7 @@ bool GetCurrentInteractiveOwnerSid(ByteBuffer& ownerSid, std::wstring& ownerSidT
         PrintError(L"Query WTS session state");
         return false;
     }
-    const bool active = stateBuffer != nullptr &&
+    const bool active = stateBuffer != nullptr && stateBytes >= sizeof(WTS_CONNECTSTATE_CLASS) &&
         *reinterpret_cast<WTS_CONNECTSTATE_CLASS*>(stateBuffer) == WTSActive;
     if (stateBuffer != nullptr) WTSFreeMemory(stateBuffer);
     if (!active) {
