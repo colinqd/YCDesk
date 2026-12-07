@@ -27,7 +27,7 @@ target_compile_definitions(ycdesk-wts-token-prototype PRIVATE UNICODE _UNICODE W
 target_compile_options(ycdesk-wts-token-prototype PRIVATE /W4 /WX /permissive-)
 target_link_libraries(ycdesk-wts-token-prototype PRIVATE advapi32 wtsapi32)
 
-# The publisher subject is a compile-time trust anchor. Empty by default:
+# The signer certificate SHA-256 thumbprint is a compile-time trust anchor. Empty by default:
 # the launcher builds and self-tests, but refuses to launch any executable.
 set(YC_DESK_EXPECTED_SIGNER_SHA256 "" CACHE STRING "Exact 64-hex SHA-256 thumbprint of the Authenticode signing certificate")
 
