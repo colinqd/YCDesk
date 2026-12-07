@@ -117,6 +117,51 @@ bool SameIdentity(const TokenIdentity& left, const TokenIdentity& right) {
         left.authenticationId.LowPart == right.authenticationId.LowPart;
 }
 
+bool SelectUniqueOwnerIdentity(const std::vector<TokenIdentity>& activeIdentities,
+        const std::wstring& ownerSid, TokenIdentity& selected, size_t& matches) {
+    matches = 0;
+    for (const auto& identity : activeIdentities) {
+        if (identity.userSid == ownerSid) {
+            ++matches;
+            selected = identity;
+        }
+    }
+    return matches == 1;
+}
+
+bool RunSelectionLogicSelfTests() {
+    const std::wstring ownerSid = L"S-1-5-21-100-200-300-1001";
+    TokenIdentity owner{};
+    owner.userSid = ownerSid;
+    owner.logonSid = L"S-1-5-5-0-100";
+    owner.sessionId = 3;
+    owner.authenticationId.LowPart = 0x1234;
+
+    TokenIdentity other = owner;
+    other.userSid = L"S-1-5-21-100-200-300-1002";
+    other.sessionId = 4;
+
+    TokenIdentity secondOwnerSession = owner;
+    secondOwnerSession.logonSid = L"S-1-5-5-0-200";
+    secondOwnerSession.sessionId = 5;
+    secondOwnerSession.authenticationId.LowPart = 0x5678;
+
+    TokenIdentity selected{};
+    size_t matches = 0;
+    if (SelectUniqueOwnerIdentity({other}, ownerSid, selected, matches) || matches != 0) {
+        return false;
+    }
+    if (!SelectUniqueOwnerIdentity({other, owner}, ownerSid, selected, matches) ||
+        matches != 1 || !SameIdentity(selected, owner)) {
+        return false;
+    }
+    if (SelectUniqueOwnerIdentity({owner, secondOwnerSession}, ownerSid,
+            selected, matches) || matches != 2) {
+        return false;
+    }
+    return true;
+}
+
 bool IsLocalSystem(HANDLE token) {
     DWORD needed = 0;
     GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
@@ -401,10 +446,7 @@ int AuditOwnerSession() {
     }
 
     bool enumerationValid = true;
-    size_t ownerMatches = 0;
-    DWORD ownerSessionId = 0;
-    TokenIdentity ownerIdentity{};
-
+    std::vector<TokenIdentity> activeIdentities;
     for (DWORD i = 0; i < count; ++i) {
         if (sessions[i].SessionId == 0 || sessions[i].State != WTSActive) continue;
 
@@ -415,20 +457,19 @@ int AuditOwnerSession() {
             enumerationValid = false;
             break;
         }
-        if (identity.userSid == ownerSid) {
-            ++ownerMatches;
-            ownerSessionId = identity.sessionId;
-            ownerIdentity = identity;
-        }
+        activeIdentities.push_back(identity);
     }
     WTSFreeMemory(sessions);
 
     if (!enumerationValid) return 25;
-    if (ownerMatches != 1) {
+    TokenIdentity ownerIdentity{};
+    size_t ownerMatches = 0;
+    if (!SelectUniqueOwnerIdentity(activeIdentities, ownerSid, ownerIdentity, ownerMatches)) {
         std::wcerr << L"DENIED owner_active_session_count=" << ownerMatches
                    << L" expected=1\n";
         return 26;
     }
+    const DWORD ownerSessionId = ownerIdentity.sessionId;
 
     // Re-query the selected session and its token to reject a stale enumeration
     // snapshot, logoff/logon replacement, or Session ID reuse before reporting it.
@@ -465,6 +506,10 @@ int AuditOwnerSession() {
 }
 
 int SelfTest() {
+    if (!RunSelectionLogicSelfTests()) {
+        std::wcerr << L"SELF_TEST_FAIL owner_session_selection_logic\n";
+        return 4;
+    }
     HANDLE raw = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw)) return 2;
     UniqueHandle token(raw);
