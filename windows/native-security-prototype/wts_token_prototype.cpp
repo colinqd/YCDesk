@@ -417,6 +417,30 @@ bool QuerySessionTokenIdentity(DWORD sessionId, TokenIdentity& identity,
     return true;
 }
 
+bool EnumerateActiveSessionIdentities(std::vector<TokenIdentity>& identities,
+        std::wstring& error) {
+    PWTS_SESSION_INFOW sessions = nullptr;
+    DWORD count = 0;
+    if (!WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1,
+            &sessions, &count)) {
+        error = L"WTSEnumerateSessions_failed";
+        return false;
+    }
+
+    bool valid = true;
+    for (DWORD i = 0; i < count; ++i) {
+        if (sessions[i].SessionId == 0 || sessions[i].State != WTSActive) continue;
+        TokenIdentity identity{};
+        if (!QuerySessionTokenIdentity(sessions[i].SessionId, identity, error)) {
+            valid = false;
+            break;
+        }
+        identities.push_back(identity);
+    }
+    WTSFreeMemory(sessions);
+    return valid;
+}
+
 int AuditOwnerSession() {
     HANDLE serviceRaw = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(),
@@ -437,31 +461,12 @@ int AuditOwnerSession() {
         return 23;
     }
 
-    PWTS_SESSION_INFOW sessions = nullptr;
-    DWORD count = 0;
-    if (!WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1,
-            &sessions, &count)) {
-        std::wcerr << L"WTS_enumeration_failed " << GetLastError() << L"\n";
+    std::vector<TokenIdentity> activeIdentities;
+    if (!EnumerateActiveSessionIdentities(activeIdentities, error)) {
+        std::wcerr << L"DENIED active_session_enumeration_failed reason="
+                   << error << L"\n";
         return 24;
     }
-
-    bool enumerationValid = true;
-    std::vector<TokenIdentity> activeIdentities;
-    for (DWORD i = 0; i < count; ++i) {
-        if (sessions[i].SessionId == 0 || sessions[i].State != WTSActive) continue;
-
-        TokenIdentity identity{};
-        if (!QuerySessionTokenIdentity(sessions[i].SessionId, identity, error)) {
-            std::wcerr << L"DENIED active_session_identity_unavailable session="
-                       << sessions[i].SessionId << L" reason=" << error << L"\n";
-            enumerationValid = false;
-            break;
-        }
-        activeIdentities.push_back(identity);
-    }
-    WTSFreeMemory(sessions);
-
-    if (!enumerationValid) return 25;
     TokenIdentity ownerIdentity{};
     size_t ownerMatches = 0;
     if (!SelectUniqueOwnerIdentity(activeIdentities, ownerSid, ownerIdentity, ownerMatches)) {
@@ -489,6 +494,24 @@ int AuditOwnerSession() {
     if (!QuerySessionState(ownerSessionId, state) || state != WTSActive) {
         std::wcerr << L"DENIED owner_session_state_changed\n";
         return 29;
+    }
+
+    // Re-enumerate all active sessions, not just the selected Session ID, so
+    // a newly-created second owner session cannot be missed by the first snapshot.
+    std::vector<TokenIdentity> finalActiveIdentities;
+    if (!EnumerateActiveSessionIdentities(finalActiveIdentities, error)) {
+        std::wcerr << L"DENIED final_active_session_enumeration_failed reason="
+                   << error << L"\n";
+        return 31;
+    }
+    TokenIdentity finalOwnerIdentity{};
+    size_t finalOwnerMatches = 0;
+    if (!SelectUniqueOwnerIdentity(finalActiveIdentities, ownerSid,
+            finalOwnerIdentity, finalOwnerMatches) ||
+        !SameIdentity(finalOwnerIdentity, ownerIdentity)) {
+        std::wcerr << L"DENIED owner_session_set_changed matches="
+                   << finalOwnerMatches << L"\n";
+        return 32;
     }
 
     if (!tcb.Restore()) {
