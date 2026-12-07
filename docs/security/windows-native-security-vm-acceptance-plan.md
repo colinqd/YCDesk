@@ -86,6 +86,16 @@ The CI `--self-test` only checks the fixed sibling path construction. It does no
 
 Additional host-specific negative cases: (a) missing or renamed sibling launcher; (b) inaccessible or replaced host directory; (c) failure to create/configure the Job Object; (d) launcher process creation failure; (e) Job Object assignment failure; (f) `ResumeThread` failure; (g) SCM stop immediately after the service reports RUNNING; (h) launcher exits before or during stop; and (i) forced host termination. Confirm no suspended or orphaned launcher remains. The current host has no structured audit log, so capture PID, exit status, executable hashes, SCM transitions, and timestamps with an independent trusted observer.
 
+Before installing or starting the test service, run the read-only preflight collector from an elevated PowerShell window after copying the exact build outputs into the protected harness directory:
+
+```powershell
+.\windows\native-security-prototype\Test-YCDeskVmHarnessPreflight.ps1 `
+  -HarnessDirectory "C:\Program Files\YCDesk-VM-Harness" `
+  -OutputPath ".\evidence\ycdesk-vm-harness-preflight.json"
+```
+
+The report records OS/build metadata, executable SHA-256 hashes, Authenticode summaries, harness-directory SDDL, and existing SCM configuration/security descriptor. It does not change SCM state or ACLs. Review the full parent-directory ACL chain and effective access separately; the script deliberately labels these as review-required rather than asserting a security PASS. Treat the report as restricted test evidence and redact machine-specific identifiers before sharing it.
+
 ## 5. Build and baseline self-tests
 
 On the VM, build from the exact candidate commit with Visual Studio 2022 C++ tools and CMake 3.20+:
