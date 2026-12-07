@@ -183,7 +183,10 @@ bool ReadOwnerSid(std::wstring& ownerSid) {
         }
     }
     RegCloseKey(key);
-    return valid && SidString(sidBytes.data(), ownerSid);
+    if (!valid || !SidString(sidBytes.data(), ownerSid)) return false;
+    // Device ownership must never be assigned to built-in service identities.
+    return ownerSid != L"S-1-5-18" && ownerSid != L"S-1-5-19" &&
+        ownerSid != L"S-1-5-20" && ownerSid.rfind(L"S-1-5-80-", 0) != 0;
 }
 
 class PrivilegeScope {
@@ -424,6 +427,18 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
         TerminateProcess(processHandle.get(), ERROR_ACCESS_DENIED);
         WaitForSingleObject(processHandle.get(), 5000);
         std::wcerr << L"DENIED process_job_assignment_failed\n";
+        return false;
+    }
+    // The child remains suspended while the complete WTS owner-session set is
+    // checked again after process creation, closing the create/logoff race window.
+    const bool tcbEnabledAfterCreate = tcb.Enable(SE_TCB_NAME);
+    const bool sessionMatchesAfterCreate =
+        tcbEnabledAfterCreate && SessionStillMatches(ownerSid, expected);
+    const bool tcbRestoredAfterCreate = tcb.Restore();
+    if (!sessionMatchesAfterCreate || !tcbRestoredAfterCreate) {
+        TerminateProcess(processHandle.get(), ERROR_ACCESS_DENIED);
+        WaitForSingleObject(processHandle.get(), 5000);
+        std::wcerr << L"DENIED session_changed_while_child_suspended\n";
         return false;
     }
     if (ResumeThread(threadHandle.get()) == static_cast<DWORD>(-1)) {
