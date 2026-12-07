@@ -90,3 +90,13 @@ The privileged audit mode is intentionally separate:
     ycdesk-wts-token-prototype.exe --audit-active-sessions
 
 It refuses to run unless its process token is LocalSystem, enables `SeTcbPrivilege` only for WTS session enumeration/token acquisition, calls `WTSQueryUserToken` for active non-Session-0 sessions, and reports the four identity fields. The implementation restores the previous `SeTcbPrivilege` state on all return paths through scoped cleanup. It is not a production authorization decision and does not select a device owner, create a process, persist authorization, or implement session lifecycle. It must be exercised in a disposable VM under the actual LocalSystem service identity; hosted CI does not claim that coverage.
+
+The WTS token prototype also supports a read-only owner-session selection audit:
+
+    ycdesk-wts-token-prototype.exe --audit-owner-session
+
+This mode is restricted to a LocalSystem process. It reads the provisioned owner SID only after validating the HKLM key owner, protected/non-defaulted DACL, exact SYSTEM + Builtin Administrators ACE set, schema version, and bounded binary SID. It then enumerates active non-Session-0 sessions, obtains each session token through WTSQueryUserToken, and extracts User SID, exactly one Logon SID, TokenSessionId, and AuthenticationId LUID. Any active-session token lookup or identity failure aborts the audit. It requires exactly one active session whose token User SID matches the provisioned owner SID; zero or multiple matches are denied.
+
+Before reporting the candidate, it re-queries WTS state and obtains a fresh token, requiring the complete four-field identity tuple to remain unchanged. SeTcbPrivilege is restored to its exact previous state; if restoration cannot be confirmed, the prototype process terminates rather than continuing. This reduces stale-snapshot and Session-ID-reuse risk but cannot eliminate a logoff race after the final check. A production launcher must repeat the token/session validation immediately before process creation and bind the launched process to that exact tuple.
+
+This remains a read-only prototype: it does not persist authorization, create processes, terminate stale clients, or integrate with the service/installer. The --self-test command runs on hosted Windows CI; --audit-owner-session must be tested separately in a disposable Windows VM as LocalSystem with a provisioned owner record. Hosted CI does not validate LocalSystem WTS token acquisition or real session lifecycle behavior.
