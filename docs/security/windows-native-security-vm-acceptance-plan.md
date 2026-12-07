@@ -59,7 +59,32 @@ Before privileged VM cases can be run, provide a dedicated test-only LocalSystem
 
 If this harness is not available, all LocalSystem-dependent cases below are **BLOCKED**, not passed. Running the executable from an elevated administrator console is not an acceptable substitute.
 
-## 4. Build and baseline self-tests
+## 4. Test-only LocalSystem service host
+
+The isolated test host is built as `ycdesk-vm-acceptance-service.exe`. It is a Windows ServiceMain executable named `YCDeskVmAcceptanceHost`, validates that its own process token is LocalSystem in Session 0, and starts only the fixed sibling `ycdesk-token-bound-launcher.exe --launch-owner`. It accepts no runtime arguments except `--self-test`; it has no install command, no general-purpose process interface, and is not referenced by any product packaging target.
+
+The service host is deliberately a **test harness**, not a production service. Install it only in a disposable VM from a protected directory (for example, `C:\Program Files\YCDesk-VM-Harness`) whose ACL grants write access only to SYSTEM and Administrators. Copy the matching launcher beside it. The launcher still resolves the signed UI under `%ProgramFiles%\YCDesk\YCDesk.exe`; the harness directory is separate.
+
+Example elevated VM setup after copying the exact test-build binaries into that protected directory:
+
+```powershell
+$hostPath = "C:\Program Files\YCDesk-VM-Harness\ycdesk-vm-acceptance-service.exe"
+sc.exe create YCDeskVmAcceptanceHost binPath= "`"$hostPath`"" start= demand obj= LocalSystem
+sc.exe qc YCDeskVmAcceptanceHost
+sc.exe sdshow YCDeskVmAcceptanceHost
+sc.exe start YCDeskVmAcceptanceHost
+sc.exe query YCDeskVmAcceptanceHost
+sc.exe stop YCDeskVmAcceptanceHost
+sc.exe delete YCDeskVmAcceptanceHost
+```
+
+Before starting, independently verify the service image path, service DACL, directory ACL chain, both executable hashes, and that the service account is LocalSystem. Do not use a service DACL that grants untrusted users SERVICE_CHANGE_CONFIG, WRITE_DAC, WRITE_OWNER, or SERVICE_START/STOP unless that control is explicitly required and reviewed. The host does not self-install or modify SCM configuration.
+
+The host's SCM stop handler terminates and waits for the launcher process. The launcher is responsible for its own kill-on-close Job Object and child process supervision. Verify this behavior in the VM; do not infer successful descendant cleanup from the host's code path alone. The current host does not yet emit a structured audit log or independent binary-hash record, so collect those through a trusted external test observer.
+
+The CI `--self-test` only checks the fixed sibling path construction. It does not test SCM registration, LocalSystem token state, WTS APIs, process launch, or desktop interaction.
+
+## 5. Build and baseline self-tests
 
 On the VM, build from the exact candidate commit with Visual Studio 2022 C++ tools and CMake 3.20+:
 
