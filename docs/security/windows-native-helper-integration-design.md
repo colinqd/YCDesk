@@ -133,7 +133,7 @@ The device-owner identity is an authorization anchor, not a secret. It must be p
 - Verify that owner replacement revokes the previous logon session, closes its connections, rotates the pipe key, and requires fresh token validation.
 - Verify that service restart after owner-record tampering fails closed and emits a non-secret diagnostic/audit event.
 
-### 4.2.1 Confirmed v0.3 product session policy
+### 4.2.2 Confirmed v0.3 product session policy
 
 The v0.3 product policy is **one personal device owner and one authorized interactive logon session per device**. Multiple simultaneous Windows users are out of scope. This is a personal remote-access client, not a shared workstation or multi-user remote-desktop broker.
 
