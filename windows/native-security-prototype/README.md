@@ -56,7 +56,7 @@ Build and run its elevated CI/self-test:
 
     .\build\native-security-prototype\Release\ycdesk-owner-sid-provisioner.exe --self-test
 
-The self-test creates a uniquely named temporary HKLM key, applies a protected DACL, verifies that the key owner is Builtin Administrators and that the DACL contains exactly two non-inheritable `KEY_ALL_ACCESS` allow ACEs (LocalSystem and Builtin Administrators), writes a schema-versioned binary SID, reads it back, then changes the SID value to `REG_SZ` and verifies that the reader rejects the wrong registry type. The temporary key is deleted afterward. It requires an elevated Windows test process with permission to create and secure HKLM keys.
+The self-test creates a uniquely named temporary HKLM key, applies a protected DACL, verifies that the key owner is Builtin Administrators and that the DACL contains exactly two non-inheritable `KEY_ALL_ACCESS` allow ACEs (LocalSystem and Builtin Administrators), writes a schema-versioned binary SID, reads it back, then verifies rejection of an extra Authenticated Users ACE, a `REG_SZ` SID substitution, and a malformed binary SID length/sub-authority count. The temporary key is deleted afterward. It requires an elevated Windows test process with permission to create and secure HKLM keys.
 
 An explicit current-session provisioning probe is available:
 
