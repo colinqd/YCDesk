@@ -33,8 +33,12 @@ set(YC_DESK_EXPECTED_SIGNER_SHA256 "" CACHE STRING "Exact 64-hex SHA-256 thumbpr
 
 add_executable(ycdesk-token-bound-launcher token_bound_launcher.cpp)
 target_compile_features(ycdesk-token-bound-launcher PRIVATE cxx_std_17)
-target_compile_definitions(ycdesk-token-bound-launcher PRIVATE
-  UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
-  "YC_DESK_EXPECTED_SIGNER_SHA256=L\\\"${YC_DESK_EXPECTED_SIGNER_SHA256}\\\"")
+if(NOT YC_DESK_EXPECTED_SIGNER_SHA256 STREQUAL "" AND
+   NOT YC_DESK_EXPECTED_SIGNER_SHA256 MATCHES "^[0-9A-Fa-f]{64}$")
+  message(FATAL_ERROR "YC_DESK_EXPECTED_SIGNER_SHA256 must be empty or exactly 64 hexadecimal characters")
+endif()
+configure_file(signer_config.h.in "${CMAKE_CURRENT_BINARY_DIR}/signer_config.h" @ONLY)
+target_include_directories(ycdesk-token-bound-launcher PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(ycdesk-token-bound-launcher PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(ycdesk-token-bound-launcher PRIVATE /W4 /WX /permissive-)
 target_link_libraries(ycdesk-token-bound-launcher PRIVATE advapi32 wtsapi32 userenv wintrust crypt32 shell32 ole32)
