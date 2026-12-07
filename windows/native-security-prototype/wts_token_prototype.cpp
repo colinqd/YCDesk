@@ -77,27 +77,50 @@ bool ReadTokenIdentity(HANDLE token, TokenIdentity& out, std::wstring& error) {
     return true;
 }
 
-bool EnablePrivilege(const wchar_t* name, TOKEN_PRIVILEGES& previous, DWORD& previousBytes, std::wstring& error) {
-    HANDLE raw = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &raw)) {
-        error = L"OpenProcessToken_failed"; return false;
+class ScopedPrivilege {
+public:
+    ScopedPrivilege() = default;
+    ScopedPrivilege(const ScopedPrivilege&) = delete;
+    ScopedPrivilege& operator=(const ScopedPrivilege&) = delete;
+    ~ScopedPrivilege() { Restore(); }
+
+    bool Enable(const wchar_t* name, std::wstring& error) {
+        HANDLE raw = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &raw)) {
+            error = L"OpenProcessToken_failed"; return false;
+        }
+        token_.reset(raw);
+        LUID luid{};
+        if (!LookupPrivilegeValueW(nullptr, name, &luid)) {
+            error = L"LookupPrivilegeValue_failed"; return false;
+        }
+        TOKEN_PRIVILEGES desired{};
+        desired.PrivilegeCount = 1;
+        desired.Privileges[0].Luid = luid;
+        desired.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        DWORD returned = sizeof(previous_);
+        SetLastError(ERROR_SUCCESS);
+        if (!AdjustTokenPrivileges(token_.get(), FALSE, &desired, sizeof(previous_), &previous_, &returned) ||
+            GetLastError() == ERROR_NOT_ALL_ASSIGNED) {
+            error = L"Privilege_not_available"; return false;
+        }
+        active_ = true;
+        return true;
     }
-    UniqueHandle token(raw);
-    LUID luid{};
-    if (!LookupPrivilegeValueW(nullptr, name, &luid)) {
-        error = L"LookupPrivilegeValue_failed"; return false;
+
+    bool Restore() {
+        if (!active_) return true;
+        active_ = false;
+        SetLastError(ERROR_SUCCESS);
+        return AdjustTokenPrivileges(token_.get(), FALSE, &previous_, 0, nullptr, nullptr) &&
+            GetLastError() != ERROR_NOT_ALL_ASSIGNED;
     }
-    TOKEN_PRIVILEGES desired{};
-    desired.PrivilegeCount = 1;
-    desired.Privileges[0].Luid = luid;
-    desired.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    previousBytes = sizeof(previous);
-    if (!AdjustTokenPrivileges(token.get(), FALSE, &desired, sizeof(previous), &previous, &previousBytes) ||
-        GetLastError() == ERROR_NOT_ALL_ASSIGNED) {
-        error = L"Privilege_not_available"; return false;
-    }
-    return true;
-}
+
+private:
+    UniqueHandle token_;
+    TOKEN_PRIVILEGES previous_{};
+    bool active_ = false;
+};
 
 bool IsLocalSystem(HANDLE token) {
     DWORD needed = 0;
@@ -120,8 +143,8 @@ int SelfTest() {
     if (!ReadTokenIdentity(token.get(), identity, error)) {
         std::wcerr << L"SELF_TEST_FAIL " << error << L"\n"; return 3;
     }
-    if (identity.userSid.empty() || identity.logonSid.empty() || identity.authenticationId.HighPart == 0 &&
-        identity.authenticationId.LowPart == 0) {
+    if (identity.userSid.empty() || identity.logonSid.empty() || (identity.authenticationId.HighPart == 0 &&
+        identity.authenticationId.LowPart == 0)) {
         std::wcerr << L"SELF_TEST_FAIL incomplete_identity\n"; return 4;
     }
     std::wcout << L"SELF_TEST_PASS user_sid=" << identity.userSid
@@ -140,10 +163,9 @@ int AuditActiveSessions() {
         std::wcerr << L"DENIED LocalSystem_required\n"; return 11;
     }
 
-    TOKEN_PRIVILEGES previous{};
-    DWORD previousBytes = 0;
     std::wstring error;
-    if (!EnablePrivilege(SE_TCB_NAME, previous, previousBytes, error)) {
+    ScopedPrivilege tcbPrivilege;
+    if (!tcbPrivilege.Enable(SE_TCB_NAME, error)) {
         std::wcerr << L"DENIED " << error << L"\n"; return 12;
     }
 
@@ -175,12 +197,8 @@ int AuditActiveSessions() {
     }
     WTSFreeMemory(sessions);
 
-    // Restore the exact privilege state captured before the narrow WTS query.
-    HANDLE restoreRaw = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &restoreRaw)) return 16;
-    UniqueHandle restoreToken(restoreRaw);
-    if (!AdjustTokenPrivileges(restoreToken.get(), FALSE, &previous, 0, nullptr, nullptr) ||
-        GetLastError() == ERROR_NOT_ALL_ASSIGNED) return 17;
+    // Restore the exact previous privilege state before returning.
+    if (!tcbPrivilege.Restore()) return 17;
     return result;
 }
 
