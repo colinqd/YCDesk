@@ -77,16 +77,16 @@ The production registry key is `HKLM\SOFTWARE\YCDesk\Security`. Its protected DA
 
 ## WTS session-token identity audit prototype
 
-The fourth executable, \`ycdesk-wts-token-prototype.exe\`, is a read-only identity probe; it does not launch processes or grant access.
+The fourth executable, `ycdesk-wts-token-prototype.exe`, is a read-only identity probe; it does not launch processes or grant access.
 
 Build and run the CI-safe token parser test:
 
     .\\build\\native-security-prototype\\Release\\ycdesk-wts-token-prototype.exe --self-test
 
-The self-test reads the current process token and requires a valid User SID, exactly one \`SE_GROUP_LOGON_ID\` Logon SID, TokenSessionId, and AuthenticationId LUID.
+The self-test reads the current process token and requires a valid User SID, exactly one `SE_GROUP_LOGON_ID` Logon SID, TokenSessionId, and AuthenticationId LUID.
 
 The privileged audit mode is intentionally separate:
 
     ycdesk-wts-token-prototype.exe --audit-active-sessions
 
-It refuses to run unless its process token is LocalSystem, enables \`SeTcbPrivilege\` only for WTS session enumeration/token acquisition, calls \`WTSQueryUserToken\` for active non-Session-0 sessions, and reports the four identity fields. It is not a production authorization decision and does not select a device owner, create a process, persist authorization, or implement session lifecycle. It must be exercised in a disposable VM under the actual LocalSystem service identity; hosted CI does not claim that coverage.
+It refuses to run unless its process token is LocalSystem, enables `SeTcbPrivilege` only for WTS session enumeration/token acquisition, calls `WTSQueryUserToken` for active non-Session-0 sessions, and reports the four identity fields. The implementation restores the previous `SeTcbPrivilege` state on all return paths through scoped cleanup. It is not a production authorization decision and does not select a device owner, create a process, persist authorization, or implement session lifecycle. It must be exercised in a disposable VM under the actual LocalSystem service identity; hosted CI does not claim that coverage.
