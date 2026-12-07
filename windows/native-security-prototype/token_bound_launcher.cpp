@@ -380,6 +380,14 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
         return false;
     }
 
+    HANDLE jobRaw = CreateJobObjectW(nullptr, nullptr);
+    if (!jobRaw) return false;
+    Handle job(jobRaw);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION jobLimits{};
+    jobLimits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation,
+            &jobLimits, sizeof(jobLimits))) return false;
+
     LPVOID environment = nullptr;
     if (!CreateEnvironmentBlock(&environment, userToken.get(), FALSE)) return false;
 
@@ -395,7 +403,7 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
     PROCESS_INFORMATION process{};
     const BOOL created = CreateProcessAsUserW(userToken.get(), executable.c_str(),
         nullptr, nullptr, nullptr, FALSE,
-        CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP,
+        CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED,
         environment, workingDirectory.c_str(), &startup, &process);
     DestroyEnvironmentBlock(environment);
     if (!created) {
@@ -412,6 +420,19 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
         std::wcerr << L"DENIED process_creation_privilege_restore_failed\n";
         return false;
     }
+    if (!AssignProcessToJobObject(job.get(), processHandle.get())) {
+        TerminateProcess(processHandle.get(), ERROR_ACCESS_DENIED);
+        WaitForSingleObject(processHandle.get(), 5000);
+        std::wcerr << L"DENIED process_job_assignment_failed\n";
+        return false;
+    }
+    if (ResumeThread(threadHandle.get()) == static_cast<DWORD>(-1)) {
+        TerminateProcess(processHandle.get(), ERROR_PROCESS_ABORTED);
+        WaitForSingleObject(processHandle.get(), 5000);
+        std::wcerr << L"DENIED process_resume_failed\n";
+        return false;
+    }
+    threadHandle.reset();
     std::wcout << L"LAUNCH_BOUND pid=" << process.dwProcessId
                << L" session=" << expected.sessionId << L"\n";
 
