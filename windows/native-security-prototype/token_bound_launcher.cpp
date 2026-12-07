@@ -150,6 +150,11 @@ bool VerifyOwnerKey(HKEY key) {
     return valid;
 }
 
+bool IsPermittedOwnerSid(const std::wstring& ownerSid) {
+    return ownerSid != L"S-1-5-18" && ownerSid != L"S-1-5-19" &&
+        ownerSid != L"S-1-5-20" && ownerSid.rfind(L"S-1-5-80-", 0) != 0;
+}
+
 bool ReadOwnerSid(std::wstring& ownerSid) {
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kRegistryPath, 0,
@@ -186,8 +191,7 @@ bool ReadOwnerSid(std::wstring& ownerSid) {
     RegCloseKey(key);
     if (!valid || !SidString(sidBytes.data(), ownerSid)) return false;
     // Device ownership must never be assigned to built-in service identities.
-    return ownerSid != L"S-1-5-18" && ownerSid != L"S-1-5-19" &&
-        ownerSid != L"S-1-5-20" && ownerSid.rfind(L"S-1-5-80-", 0) != 0;
+    return IsPermittedOwnerSid(ownerSid);
 }
 
 class PrivilegeScope {
@@ -509,16 +513,23 @@ int SelfTest() {
     b.authId.LowPart++;
     if (SameIdentity(a, b)) return 5;
 
+    if (!IsPermittedOwnerSid(L"S-1-5-21-1-2-3-1001") ||
+        IsPermittedOwnerSid(L"S-1-5-18") ||
+        IsPermittedOwnerSid(L"S-1-5-19") ||
+        IsPermittedOwnerSid(L"S-1-5-20") ||
+        IsPermittedOwnerSid(L"S-1-5-80-123-456")) return 6;
+
     BYTE hash[32]{};
-    if (!ParseSignerHash(L"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", hash)) return 6;
-    if (ParseSignerHash(L"not-a-thumbprint", hash)) return 7;
-    if (ParseSignerHash(L"", hash)) return 8;
-    if (!FixedExecutablePath().empty() && FixedExecutablePath().find(L"\\YCDesk\\YCDesk.exe") == std::wstring::npos) return 9;
+    if (!ParseSignerHash(L"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", hash)) return 7;
+    if (ParseSignerHash(L"not-a-thumbprint", hash)) return 8;
+    if (ParseSignerHash(L"", hash)) return 9;
+    const std::wstring executable = FixedExecutablePath();
+    if (executable.empty() || executable.find(L"\\YCDesk\\YCDesk.exe") == std::wstring::npos) return 10;
     if (std::wstring(YC_DESK_EXPECTED_SIGNER_SHA256).empty()) {
         std::wcout << L"SELF_TEST_PASS launch_disabled_until_signer_sha256_pin_configured\n";
         return 0;
     }
-    if (!ParseExpectedSignerHash(hash)) return 10;
+    if (!ParseExpectedSignerHash(hash)) return 11;
     std::wcout << L"SELF_TEST_PASS\n";
     return 0;
 }
