@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <utility>
+#include <cstddef>
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "wtsapi32.lib")
@@ -208,8 +209,8 @@ bool VerifyProtectedRegistryKey(HKEY key) {
             break;
         }
         const auto* header = static_cast<const ACE_HEADER*>(rawAce);
-        constexpr size_t aceSidOffset = FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart);
-        constexpr size_t sidHeaderSize = FIELD_OFFSET(SID, SubAuthority);
+        constexpr size_t aceSidOffset = offsetof(ACCESS_ALLOWED_ACE, SidStart);
+        constexpr size_t sidHeaderSize = offsetof(SID, SubAuthority);
         if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0 ||
             header->AceSize < aceSidOffset + sidHeaderSize) {
             valid = false;
@@ -285,7 +286,7 @@ bool ApplyProtectedRegistrySecurity(HKEY key) {
 }
 
 bool IsWellFormedSidBuffer(const ByteBuffer& bytes) {
-    constexpr size_t headerSize = FIELD_OFFSET(SID, SubAuthority);
+    constexpr size_t headerSize = offsetof(SID, SubAuthority);
     if (bytes.size() < headerSize || bytes.size() > SECURITY_MAX_SID_SIZE) return false;
     const BYTE subAuthorityCount = bytes[1];
     if (subAuthorityCount > SID_MAX_SUB_AUTHORITIES) return false;
@@ -515,17 +516,17 @@ bool RunSelfTest() {
         ok = ok && ApplyProtectedRegistrySecurity(key);
     }
 
-    LPWSTR testSidText = nullptr;
+    PSID testSidValue = nullptr;
     if (ok) ok = ConvertStringSidToSidW(
-        L"S-1-5-21-111111111-222222222-333333333-1001", &testSidText) == TRUE;
+        L"S-1-5-21-111111111-222222222-333333333-1001", &testSidValue) == TRUE;
 
     ByteBuffer testSid;
     if (ok) {
-        const DWORD length = GetLengthSid(testSidText);
+        const DWORD length = GetLengthSid(testSidValue);
         testSid.resize(length);
-        ok = CopySid(length, testSid.data(), testSidText) == TRUE;
+        ok = CopySid(length, testSid.data(), testSidValue) == TRUE;
     }
-    if (testSidText != nullptr) LocalFree(testSidText);
+    if (testSidValue != nullptr) LocalFree(testSidValue);
 
     if (ok) ok = WriteNewOwnerRecord(key, testSid);
 
