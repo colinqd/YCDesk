@@ -42,3 +42,11 @@ target_include_directories(ycdesk-token-bound-launcher PRIVATE "${CMAKE_CURRENT_
 target_compile_definitions(ycdesk-token-bound-launcher PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(ycdesk-token-bound-launcher PRIVATE /W4 /WX /permissive-)
 target_link_libraries(ycdesk-token-bound-launcher PRIVATE advapi32 wtsapi32 userenv wintrust crypt32 shell32 ole32)
+
+
+# Test-only SCM host for disposable Windows VM acceptance. Never package it.
+add_executable(ycdesk-vm-acceptance-service vm_acceptance_service_host.cpp)
+target_compile_features(ycdesk-vm-acceptance-service PRIVATE cxx_std_17)
+target_compile_definitions(ycdesk-vm-acceptance-service PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(ycdesk-vm-acceptance-service PRIVATE /W4 /WX /permissive-)
+target_link_libraries(ycdesk-vm-acceptance-service PRIVATE advapi32)
