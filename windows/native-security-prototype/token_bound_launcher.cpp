@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstring>
 #include <cwchar>
+#include "signer_config.h"
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "wtsapi32.lib")
