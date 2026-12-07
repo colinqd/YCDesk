@@ -46,3 +46,24 @@ The process-termination test is not a power-loss, storage-controller-cache, kern
 This remains a test harness using a temporary directory under the current Windows account. It does not yet exercise the actual `%ProgramData%\\YCDesk` directory, LocalSystem service identity, other user/session tokens, actual volume mount-point attachment, multithreaded high-frequency adversarial replacement stress, or all supported Windows builds. The junction and replacement-after-open tests are deterministic handle-boundary checks, not a substitute for those runtime tests. It is not integrated into the Node service and is not evidence that the existing Node pathname-based access is safe.
 
 The handle-relative rename uses the dynamically resolved native `NtSetInformationFile` entry point (information class 10, `FileRenameInformation`). This is an undocumented native API boundary and is strictly prototype code; it requires compatibility and threat-model review before any production use. Do not silently replace it with a path-based Win32 rename without re-evaluating the directory-entry race.
+
+
+## Device-owner SID provisioner prototype
+
+The third executable, `ycdesk-owner-sid-provisioner.exe`, is an isolated Windows prototype for the owner-record boundary. It is not wired into the installer, service, Electron application, or native pipe helper.
+
+Build and run its elevated CI/self-test:
+
+    .\build\native-security-prototype\Release\ycdesk-owner-sid-provisioner.exe --self-test
+
+The self-test creates a uniquely named temporary HKLM key, applies a protected DACL, verifies that the key owner is Builtin Administrators and that the DACL contains exactly two non-inheritable `KEY_ALL_ACCESS` allow ACEs (LocalSystem and Builtin Administrators), writes a schema-versioned binary SID, reads it back, then changes the SID value to `REG_SZ` and verifies that the reader rejects the wrong registry type. The temporary key is deleted afterward. It requires an elevated Windows test process with permission to create and secure HKLM keys.
+
+An explicit current-session provisioning probe is available:
+
+    ycdesk-owner-sid-provisioner.exe --provision-current-session-owner --confirm-sid S-1-...
+
+The command derives the process token's User SID and Session ID, requires a non-Session-0 WTSActive session, resolves that session's WTS username/domain back to a SID, and requires exact SID equality. This rejects the common over-the-shoulder UAC case where the elevated process runs as a different administrator from the interactive desktop user. It also requires the operator to type the exact `PROVISION <SID>` phrase interactively. The owner record is written only when the production key is newly created; an existing key or owner record is never repaired or overwritten by this prototype. It flushes and validates the record after writing.
+
+The production registry key is `HKLM\SOFTWARE\YCDesk\Security`. Its protected DACL grants access only to LocalSystem and Builtin Administrators; the owner SID itself is data, not an ACL principal. The registry key owner is Builtin Administrators so the elevated setup operation can establish it without relying on `SeRestorePrivilege`. Ordinary users and the device owner receive no registry write ACE.
+
+**Limitations / release gates:** this is not yet the final installer bootstrap. WTS account-name resolution is a consistency check, not a cryptographic substitute for an authenticated installer bootstrap; local account rename/domain edge cases and all supported Windows builds still need testing. The prototype does not implement a reviewed owner-change/recovery workflow, does not rotate the pipe key, and is not called by service startup. A production rollout must add signed installer integration, authenticated bootstrap provenance, exact registry ACL tests on supported Windows versions, and end-to-end tests under the real install/UAC flows. Failure must leave remote control unavailable; do not fall back to the current process username or the first enumerated session.
