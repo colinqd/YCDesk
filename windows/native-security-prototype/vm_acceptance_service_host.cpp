@@ -76,20 +76,27 @@ DWORD WINAPI HandlerEx(DWORD control, DWORD, void*, void*) {
 // A process that has not entered the Job Object is not covered by
 // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE. Keep its primary thread suspended and
 // do not report service termination until the process handle is signaled.
-bool TerminateUnassignedProcessAndWait(HANDLE process, DWORD exitCode) {
+void TerminateUnassignedProcessAndWait(HANDLE process, DWORD exitCode) {
     for (;;) {
         const DWORD state = WaitForSingleObject(process, 0);
-        if (state == WAIT_OBJECT_0) return true;
-        if (state == WAIT_FAILED) return false;
+        if (state == WAIT_OBJECT_0) return;
+        if (state == WAIT_FAILED) {
+            // The process handle was returned by CreateProcessW and remains
+            // owned here. Do not release it or return while liveness is unknown.
+            Sleep(100);
+            continue;
+        }
 
         if (TerminateProcess(process, exitCode)) {
-            return WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0;
+            if (WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0) return;
+            Sleep(100);
+            continue;
         }
 
         // ERROR_ACCESS_DENIED can mean the process is already terminating.
         // Re-check its handle; if it is still live, retry rather than treating
         // closing an unrelated Job Object as a cleanup guarantee.
-        if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0) return true;
+        if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0) return;
         Sleep(50);
     }
 }
@@ -171,13 +178,8 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
         // Assignment failed: this process is NOT in the job. Terminate it
         // while its primary thread is still suspended and wait for its handle.
         // Only then may the service release its process handle and stop.
-        const bool terminated = TerminateUnassignedProcessAndWait(process.hProcess, error);
+        TerminateUnassignedProcessAndWait(process.hProcess, error);
         CloseHandle(job); // No child was assigned; this only closes the empty job.
-        if (!terminated) {
-            // Do not claim SERVICE_STOPPED while an untracked process may remain.
-            ReportStatus(SERVICE_STOP_PENDING, ERROR_PROCESS_ABORTED, 10000);
-            return;
-        }
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
         ReportStatus(SERVICE_STOPPED, error);
