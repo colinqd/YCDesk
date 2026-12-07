@@ -1,0 +1,452 @@
+#define _WIN32_WINNT 0x0A00
+#include <windows.h>
+#include <wtsapi32.h>
+#include <userenv.h>
+#include <sddl.h>
+#include <aclapi.h>
+#include <wintrust.h>
+#include <softpub.h>
+#include <mscat.h>
+#include <iostream>
+#include <string>
+#include <vector>
+#include <memory>
+#include <cstddef>
+
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "wtsapi32.lib")
+#pragma comment(lib, "userenv.lib")
+#pragma comment(lib, "wintrust.lib")
+#pragma comment(lib, "crypt32.lib")
+
+#ifndef YC_DESK_EXPECTED_PUBLISHER
+#define YC_DESK_EXPECTED_PUBLISHER L""
+#endif
+
+namespace {
+constexpr wchar_t kRegistryPath[] = L"SOFTWARE\\YCDesk\\Security";
+constexpr wchar_t kOwnerValue[] = L"OwnerSid";
+constexpr wchar_t kSchemaValue[] = L"SchemaVersion";
+constexpr DWORD kSchemaVersion = 1;
+
+struct HandleCloser {
+    void operator()(HANDLE h) const { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+};
+using Handle = std::unique_ptr<void, HandleCloser>;
+using Bytes = std::vector<BYTE>;
+
+struct Identity {
+    std::wstring userSid;
+    std::wstring logonSid;
+    DWORD sessionId = 0;
+    LUID authId{};
+};
+
+bool SidString(PSID sid, std::wstring& result) {
+    if (!sid || !IsValidSid(sid)) return false;
+    LPWSTR value = nullptr;
+    if (!ConvertSidToStringSidW(sid, &value)) return false;
+    result.assign(value);
+    LocalFree(value);
+    return true;
+}
+
+bool ReadIdentity(HANDLE token, Identity& id) {
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) return false;
+    Bytes user(size);
+    if (!GetTokenInformation(token, TokenUser, user.data(), size, &size)) return false;
+    if (!SidString(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid, id.userSid)) return false;
+
+    GetTokenInformation(token, TokenGroups, nullptr, 0, &size);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) return false;
+    Bytes groupsBuffer(size);
+    if (!GetTokenInformation(token, TokenGroups, groupsBuffer.data(), size, &size)) return false;
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(groupsBuffer.data());
+    size_t count = 0;
+    for (DWORD i = 0; i < groups->GroupCount; ++i) {
+        if ((groups->Groups[i].Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID) {
+            ++count;
+            if (!SidString(groups->Groups[i].Sid, id.logonSid)) return false;
+        }
+    }
+    if (count != 1) return false;
+    if (!GetTokenInformation(token, TokenSessionId, &id.sessionId, sizeof(id.sessionId), &size)) return false;
+    TOKEN_STATISTICS stats{};
+    if (!GetTokenInformation(token, TokenStatistics, &stats, sizeof(stats), &size)) return false;
+    id.authId = stats.AuthenticationId;
+    return id.authId.HighPart != 0 || id.authId.LowPart != 0;
+}
+
+bool SameIdentity(const Identity& a, const Identity& b) {
+    return a.userSid == b.userSid && a.logonSid == b.logonSid &&
+        a.sessionId == b.sessionId &&
+        a.authId.HighPart == b.authId.HighPart &&
+        a.authId.LowPart == b.authId.LowPart;
+}
+
+bool IsLocalSystem(HANDLE token) {
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) return false;
+    Bytes buffer(size);
+    if (!GetTokenInformation(token, TokenUser, buffer.data(), size, &size)) return false;
+    BYTE sid[SECURITY_MAX_SID_SIZE]{};
+    DWORD sidSize = sizeof(sid);
+    return CreateWellKnownSid(WinLocalSystemSid, nullptr, sid, &sidSize) &&
+        EqualSid(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid, sid);
+}
+
+bool VerifyOwnerKey(HKEY key) {
+    PSID owner = nullptr;
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    const DWORD status = GetSecurityInfo(key, SE_REGISTRY_KEY,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        &owner, nullptr, &dacl, nullptr, &sd);
+    if (status != ERROR_SUCCESS) return false;
+
+    SECURITY_DESCRIPTOR_CONTROL control{};
+    DWORD revision = 0;
+    BOOL present = FALSE, defaulted = TRUE;
+    bool valid = GetSecurityDescriptorControl(sd, &control, &revision) &&
+        GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) &&
+        present && !defaulted && (control & SE_DACL_PROTECTED) != 0 &&
+        (control & SE_DACL_DEFAULTED) == 0;
+
+    BYTE systemSid[SECURITY_MAX_SID_SIZE]{}, adminsSid[SECURITY_MAX_SID_SIZE]{};
+    DWORD systemSize = sizeof(systemSid), adminsSize = sizeof(adminsSid);
+    valid = valid &&
+        CreateWellKnownSid(WinLocalSystemSid, nullptr, systemSid, &systemSize) &&
+        CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, adminsSid, &adminsSize) &&
+        owner && EqualSid(owner, adminsSid) && dacl && dacl->AceCount == 2;
+
+    bool sawSystem = false, sawAdmins = false;
+    for (DWORD i = 0; valid && i < dacl->AceCount; ++i) {
+        void* raw = nullptr;
+        if (!GetAce(dacl, i, &raw)) { valid = false; break; }
+        const auto* header = static_cast<const ACE_HEADER*>(raw);
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0 ||
+            header->AceSize < offsetof(ACCESS_ALLOWED_ACE, SidStart) + offsetof(SID, SubAuthority)) {
+            valid = false; break;
+        }
+        const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(raw);
+        PSID sid = const_cast<DWORD*>(&ace->SidStart);
+        if (ace->Mask != KEY_ALL_ACCESS || !IsValidSid(sid)) { valid = false; break; }
+        const size_t sidLength = GetLengthSid(sid);
+        if (header->AceSize != offsetof(ACCESS_ALLOWED_ACE, SidStart) + sidLength) {
+            valid = false; break;
+        }
+        if (EqualSid(sid, systemSid) && !sawSystem) sawSystem = true;
+        else if (EqualSid(sid, adminsSid) && !sawAdmins) sawAdmins = true;
+        else valid = false;
+    }
+    valid = valid && sawSystem && sawAdmins;
+    if (sd) LocalFree(sd);
+    return valid;
+}
+
+bool ReadOwnerSid(std::wstring& ownerSid) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kRegistryPath, 0,
+            KEY_QUERY_VALUE | READ_CONTROL, &key) != ERROR_SUCCESS) return false;
+    bool valid = VerifyOwnerKey(key);
+    DWORD schema = 0, type = 0, size = sizeof(schema);
+    if (valid) valid = RegQueryValueExW(key, kSchemaValue, nullptr, &type,
+        reinterpret_cast<BYTE*>(&schema), &size) == ERROR_SUCCESS &&
+        type == REG_DWORD && size == sizeof(schema) && schema == kSchemaVersion;
+
+    Bytes sidBytes;
+    if (valid) {
+        size = 0; type = 0;
+        valid = RegQueryValueExW(key, kOwnerValue, nullptr, &type, nullptr, &size) == ERROR_SUCCESS &&
+            type == REG_BINARY && size >= offsetof(SID, SubAuthority) && size <= SECURITY_MAX_SID_SIZE;
+    }
+    if (valid) {
+        sidBytes.resize(size);
+        valid = RegQueryValueExW(key, kOwnerValue, nullptr, &type, sidBytes.data(), &size) == ERROR_SUCCESS &&
+            type == REG_BINARY && size <= sidBytes.size();
+        if (valid) {
+            sidBytes.resize(size);
+            const size_t header = offsetof(SID, SubAuthority);
+            valid = sidBytes.size() >= header && sidBytes.size() <= SECURITY_MAX_SID_SIZE;
+            if (valid) {
+                const BYTE count = sidBytes[1];
+                const size_t expected = header + static_cast<size_t>(count) * sizeof(DWORD);
+                valid = count <= SID_MAX_SUB_AUTHORITIES && sidBytes.size() == expected &&
+                    IsValidSid(sidBytes.data()) &&
+                    GetLengthSid(sidBytes.data()) == sidBytes.size();
+            }
+        }
+    }
+    RegCloseKey(key);
+    return valid && SidString(sidBytes.data(), ownerSid);
+}
+
+class PrivilegeScope {
+public:
+    PrivilegeScope() = default;
+    PrivilegeScope(const PrivilegeScope&) = delete;
+    PrivilegeScope& operator=(const PrivilegeScope&) = delete;
+    ~PrivilegeScope() { if (!Restore()) ExitProcess(ERROR_PRIVILEGE_NOT_HELD); }
+
+    bool Enable(const wchar_t* name) {
+        HANDLE raw = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &raw)) return false;
+        token_.reset(raw);
+        LUID luid{};
+        if (!LookupPrivilegeValueW(nullptr, name, &luid)) return false;
+        TOKEN_PRIVILEGES requested{};
+        requested.PrivilegeCount = 1;
+        requested.Privileges[0].Luid = luid;
+        requested.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        DWORD returned = sizeof(previous_);
+        SetLastError(ERROR_SUCCESS);
+        const BOOL ok = AdjustTokenPrivileges(token_.get(), FALSE, &requested,
+            sizeof(previous_), &previous_, &returned);
+        const DWORD error = GetLastError();
+        if (!ok) return false;
+        active_ = true;
+        return error != ERROR_NOT_ALL_ASSIGNED && returned <= sizeof(previous_);
+    }
+
+    bool Restore() {
+        if (!active_) return true;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL ok = AdjustTokenPrivileges(token_.get(), FALSE, &previous_, 0, nullptr, nullptr);
+        const DWORD error = GetLastError();
+        if (!ok || error == ERROR_NOT_ALL_ASSIGNED) return false;
+        active_ = false;
+        return true;
+    }
+private:
+    Handle token_;
+    TOKEN_PRIVILEGES previous_{};
+    bool active_ = false;
+};
+
+bool QueryWtsIdentity(DWORD sessionId, Identity& identity) {
+    HANDLE raw = nullptr;
+    if (!WTSQueryUserToken(sessionId, &raw)) return false;
+    Handle token(raw);
+    return ReadIdentity(token.get(), identity) && identity.sessionId == sessionId;
+}
+
+bool FindUniqueOwnerSession(const std::wstring& ownerSid, Identity& selected) {
+    PWTS_SESSION_INFOW sessions = nullptr;
+    DWORD count = 0;
+    if (!WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &sessions, &count)) return false;
+    bool valid = true;
+    size_t matches = 0;
+    for (DWORD i = 0; i < count; ++i) {
+        if (sessions[i].SessionId == 0 || sessions[i].State != WTSActive) continue;
+        Identity identity{};
+        if (!QueryWtsIdentity(sessions[i].SessionId, identity)) { valid = false; break; }
+        if (identity.userSid == ownerSid) { ++matches; selected = identity; }
+    }
+    WTSFreeMemory(sessions);
+    return valid && matches == 1;
+}
+
+bool SessionStillMatches(const std::wstring& ownerSid, const Identity& expected) {
+    Identity selected{};
+    if (!FindUniqueOwnerSession(ownerSid, selected) || !SameIdentity(selected, expected)) return false;
+    LPWSTR stateBuffer = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, expected.sessionId,
+            WTSConnectState, &stateBuffer, &bytes)) return false;
+    const bool active = stateBuffer && bytes >= sizeof(WTS_CONNECTSTATE_CLASS) &&
+        *reinterpret_cast<WTS_CONNECTSTATE_CLASS*>(stateBuffer) == WTSActive;
+    if (stateBuffer) WTSFreeMemory(stateBuffer);
+    return active;
+}
+
+std::wstring FixedExecutablePath() {
+    wchar_t programFiles[MAX_PATH]{};
+    const DWORD length = GetEnvironmentVariableW(L"ProgramFiles", programFiles, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return {};
+    return std::wstring(programFiles) + L"\\YCDesk\\YCDesk.exe";
+}
+
+bool VerifySignedExecutable(const std::wstring& path) {
+    // The expected publisher is intentionally a build-time trust anchor.
+    // An empty value disables launching; it must never be supplied by the caller.
+    const std::wstring expectedPublisher = YC_DESK_EXPECTED_PUBLISHER;
+    if (expectedPublisher.empty()) return false;
+
+    WINTRUST_FILE_INFO fileInfo{};
+    fileInfo.cbStruct = sizeof(fileInfo);
+    fileInfo.pcwszFilePath = path.c_str();
+    WINTRUST_DATA trust{};
+    trust.cbStruct = sizeof(trust);
+    trust.dwUIChoice = WTD_UI_NONE;
+    trust.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
+    trust.dwUnionChoice = WTD_CHOICE_FILE;
+    trust.pFile = &fileInfo;
+    trust.dwStateAction = WTD_STATEACTION_VERIFY;
+    trust.dwProvFlags = WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT | WTD_CACHE_ONLY_URL_RETRIEVAL;
+
+    GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    const LONG status = WinVerifyTrust(nullptr, &policy, &trust);
+    bool publisherMatches = false;
+    if (status == ERROR_SUCCESS) {
+        CRYPT_PROVIDER_DATA* provider = WTHelperProvDataFromStateData(trust.hWVTStateData);
+        CRYPT_PROVIDER_SGNR* signer = provider ? WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
+        CRYPT_PROVIDER_CERT* cert = signer ? WTHelperGetProvCertFromChain(signer, 0) : nullptr;
+        if (cert && cert->pCert) {
+            wchar_t subject[512]{};
+            const DWORD chars = CertGetNameStringW(cert->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE,
+                0, nullptr, subject, static_cast<DWORD>(std::size(subject)));
+            publisherMatches = chars > 1 && expectedPublisher == subject;
+        }
+    }
+    trust.dwStateAction = WTD_STATEACTION_CLOSE;
+    WinVerifyTrust(nullptr, &policy, &trust);
+    return status == ERROR_SUCCESS && publisherMatches;
+}
+
+bool ValidateExecutablePath(const std::wstring& path) {
+    if (path.empty()) return false;
+    HANDLE raw = CreateFileW(path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (raw == INVALID_HANDLE_VALUE) return false;
+    Handle file(raw);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(file.get(), &info)) return false;
+    if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) return false;
+    return VerifySignedExecutable(path);
+}
+
+bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected) {
+    const std::wstring executable = FixedExecutablePath();
+    if (!ValidateExecutablePath(executable)) {
+        std::wcerr << L"DENIED executable_path_or_publisher_untrusted\n";
+        return false;
+    }
+    if (!SessionStillMatches(ownerSid, expected)) {
+        std::wcerr << L"DENIED session_changed_before_launch\n";
+        return false;
+    }
+
+    HANDLE tokenRaw = nullptr;
+    if (!WTSQueryUserToken(expected.sessionId, &tokenRaw)) return false;
+    Handle userToken(tokenRaw);
+    Identity fresh{};
+    if (!ReadIdentity(userToken.get(), fresh) || !SameIdentity(expected, fresh) ||
+        !SessionStillMatches(ownerSid, expected)) {
+        std::wcerr << L"DENIED token_changed_before_process_creation\n";
+        return false;
+    }
+
+    PrivilegeScope quotaPrivilege, assignPrivilege;
+    if (!quotaPrivilege.Enable(SE_INCREASE_QUOTA_NAME) ||
+        !assignPrivilege.Enable(SE_ASSIGNPRIMARYTOKEN_NAME)) {
+        std::wcerr << L"DENIED required_process_creation_privilege_unavailable\n";
+        return false;
+    }
+
+    LPVOID environment = nullptr;
+    if (!CreateEnvironmentBlock(&environment, userToken.get(), FALSE)) return false;
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.lpDesktop = const_cast<LPWSTR>(L"winsta0\\default");
+    PROCESS_INFORMATION process{};
+    const BOOL created = CreateProcessAsUserW(userToken.get(), executable.c_str(),
+        nullptr, nullptr, nullptr, FALSE,
+        CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP,
+        environment, nullptr, &startup, &process);
+    DestroyEnvironmentBlock(environment);
+    if (!created) {
+        std::wcerr << L"CreateProcessAsUser_failed " << GetLastError() << L"\n";
+        return false;
+    }
+    Handle processHandle(process.hProcess);
+    Handle threadHandle(process.hThread);
+    std::wcout << L"LAUNCH_BOUND pid=" << process.dwProcessId
+               << L" session=" << expected.sessionId << L"\n";
+
+    // Keep the process handle open and bind its lifetime to the exact logon tuple.
+    for (;;) {
+        const DWORD wait = WaitForSingleObject(processHandle.get(), 1000);
+        if (wait == WAIT_OBJECT_0) return true;
+        if (wait != WAIT_TIMEOUT) {
+            TerminateProcess(processHandle.get(), ERROR_PROCESS_ABORTED);
+            return false;
+        }
+        if (!SessionStillMatches(ownerSid, expected)) {
+            std::wcerr << L"REVOKE session_identity_or_lifecycle_changed\n";
+            TerminateProcess(processHandle.get(), ERROR_ACCESS_DENIED);
+            WaitForSingleObject(processHandle.get(), 5000);
+            return false;
+        }
+    }
+}
+
+int SelfTest() {
+    Identity a{};
+    a.userSid = L"S-1-5-21-1-2-3-1001";
+    a.logonSid = L"S-1-5-5-0-100";
+    a.sessionId = 2;
+    a.authId.LowPart = 123;
+    Identity b = a;
+    b.sessionId++;
+    if (SameIdentity(a, b)) return 2;
+    b = a;
+    b.authId.LowPart++;
+    if (SameIdentity(a, b)) return 3;
+    if (!FixedExecutablePath().empty() && FixedExecutablePath().find(L"\\YCDesk\\YCDesk.exe") == std::wstring::npos) return 4;
+    if (std::wstring(YC_DESK_EXPECTED_PUBLISHER).empty()) {
+        std::wcout << L"SELF_TEST_PASS launch_disabled_until_publisher_pin_configured\n";
+        return 0;
+    }
+    std::wcout << L"SELF_TEST_PASS\n";
+    return 0;
+}
+
+int RunLauncher() {
+    HANDLE serviceRaw = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &serviceRaw)) return 10;
+    Handle serviceToken(serviceRaw);
+    if (!IsLocalSystem(serviceToken.get())) {
+        std::wcerr << L"DENIED LocalSystem_required\n";
+        return 11;
+    }
+
+    std::wstring ownerSid;
+    if (!ReadOwnerSid(ownerSid)) {
+        std::wcerr << L"DENIED owner_record_invalid\n";
+        return 12;
+    }
+
+    PrivilegeScope tcb;
+    if (!tcb.Enable(SE_TCB_NAME)) {
+        std::wcerr << L"DENIED SeTcbPrivilege_unavailable\n";
+        return 13;
+    }
+    Identity selected{};
+    if (!FindUniqueOwnerSession(ownerSid, selected)) {
+        std::wcerr << L"DENIED owner_session_missing_ambiguous_or_unreadable\n";
+        return 14;
+    }
+    if (!SessionStillMatches(ownerSid, selected)) {
+        std::wcerr << L"DENIED owner_session_changed_during_selection\n";
+        return 15;
+    }
+    if (!tcb.Restore()) {
+        std::wcerr << L"DENIED SeTcbPrivilege_restore_failed\n";
+        return 16;
+    }
+    // Process creation privileges are enabled only in LaunchAndSupervise.
+    return LaunchAndSupervise(ownerSid, selected) ? 0 : 17;
+}
+} // namespace
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc == 2 && std::wstring(argv[1]) == L"--self-test") return SelfTest();
+    if (argc == 2 && std::wstring(argv[1]) == L"--launch-owner") return RunLauncher();
+    std::wcerr << L"Usage: ycdesk-token-bound-launcher.exe --self-test | --launch-owner\n";
+    return 1;
+}
