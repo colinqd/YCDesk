@@ -272,8 +272,7 @@ std::wstring FixedExecutablePath() {
     return path;
 }
 
-bool ParseExpectedSignerHash(BYTE expected[32]) {
-    const std::wstring value = YC_DESK_EXPECTED_SIGNER_SHA256;
+bool ParseSignerHash(const std::wstring& value, BYTE expected[32]) {
     if (value.size() != 64) return false;
     auto nibble = [](wchar_t ch) -> int {
         if (ch >= L'0' && ch <= L'9') return ch - L'0';
@@ -288,6 +287,10 @@ bool ParseExpectedSignerHash(BYTE expected[32]) {
         expected[i] = static_cast<BYTE>((high << 4) | low);
     }
     return true;
+}
+
+bool ParseExpectedSignerHash(BYTE expected[32]) {
+    return ParseSignerHash(YC_DESK_EXPECTED_SIGNER_SHA256, expected);
 }
 
 bool VerifySignedExecutable(const std::wstring& path) {
@@ -382,11 +385,17 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     startup.lpDesktop = const_cast<LPWSTR>(L"winsta0\\default");
+    const size_t separator = executable.find_last_of(L"\\/");
+    if (separator == std::wstring::npos) {
+        DestroyEnvironmentBlock(environment);
+        return false;
+    }
+    const std::wstring workingDirectory = executable.substr(0, separator);
     PROCESS_INFORMATION process{};
     const BOOL created = CreateProcessAsUserW(userToken.get(), executable.c_str(),
         nullptr, nullptr, nullptr, FALSE,
         CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP,
-        environment, nullptr, &startup, &process);
+        environment, workingDirectory.c_str(), &startup, &process);
     DestroyEnvironmentBlock(environment);
     if (!created) {
         std::wcerr << L"CreateProcessAsUser_failed " << GetLastError() << L"\n";
@@ -432,16 +441,28 @@ int SelfTest() {
     a.sessionId = 2;
     a.authId.LowPart = 123;
     Identity b = a;
-    b.sessionId++;
+    b.userSid += L"-1";
     if (SameIdentity(a, b)) return 2;
     b = a;
-    b.authId.LowPart++;
+    b.logonSid += L"-1";
     if (SameIdentity(a, b)) return 3;
-    if (!FixedExecutablePath().empty() && FixedExecutablePath().find(L"\\YCDesk\\YCDesk.exe") == std::wstring::npos) return 4;
+    b = a;
+    b.sessionId++;
+    if (SameIdentity(a, b)) return 4;
+    b = a;
+    b.authId.LowPart++;
+    if (SameIdentity(a, b)) return 5;
+
+    BYTE hash[32]{};
+    if (!ParseSignerHash(L"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", hash)) return 6;
+    if (ParseSignerHash(L"not-a-thumbprint", hash)) return 7;
+    if (ParseSignerHash(L"", hash)) return 8;
+    if (!FixedExecutablePath().empty() && FixedExecutablePath().find(L"\\YCDesk\\YCDesk.exe") == std::wstring::npos) return 9;
     if (std::wstring(YC_DESK_EXPECTED_SIGNER_SHA256).empty()) {
         std::wcout << L"SELF_TEST_PASS launch_disabled_until_signer_sha256_pin_configured\n";
         return 0;
     }
+    if (!ParseExpectedSignerHash(hash)) return 10;
     std::wcout << L"SELF_TEST_PASS\n";
     return 0;
 }
