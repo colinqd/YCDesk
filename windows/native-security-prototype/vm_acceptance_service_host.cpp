@@ -148,10 +148,10 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
     if (!AssignProcessToJobObject(job, process.hProcess)) {
         const DWORD error = GetLastError();
         TerminateProcess(process.hProcess, error);
-        WaitForSingleObject(process.hProcess, 10000);
+        CloseHandle(job); // KILL_ON_JOB_CLOSE is the final cleanup guarantee.
+        WaitForSingleObject(process.hProcess, INFINITE);
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
-        CloseHandle(job);
         ReportStatus(SERVICE_STOPPED, error);
         CloseHandle(g_stopEvent);
         g_stopEvent = nullptr;
@@ -160,10 +160,10 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
     if (ResumeThread(process.hThread) == static_cast<DWORD>(-1)) {
         const DWORD error = GetLastError();
         TerminateProcess(process.hProcess, error);
-        WaitForSingleObject(process.hProcess, 10000);
+        CloseHandle(job); // KILL_ON_JOB_CLOSE is the final cleanup guarantee.
+        WaitForSingleObject(process.hProcess, INFINITE);
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
-        CloseHandle(job);
         ReportStatus(SERVICE_STOPPED, error);
         CloseHandle(g_stopEvent);
         g_stopEvent = nullptr;
@@ -181,9 +181,11 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
     if (wait != WAIT_OBJECT_0 + 1 &&
         WaitForSingleObject(g_childProcess, 0) == WAIT_TIMEOUT) {
         TerminateProcess(g_childProcess, ERROR_PROCESS_ABORTED);
-        WaitForSingleObject(g_childProcess, 10000);
     }
+    // Closing the job enforces kill-on-close even if TerminateProcess failed;
+    // wait for the process handle before reporting SERVICE_STOPPED.
     CloseHandle(job);
+    WaitForSingleObject(g_childProcess, INFINITE);
 
     DWORD childExit = 0;
     GetExitCodeProcess(g_childProcess, &childExit);
