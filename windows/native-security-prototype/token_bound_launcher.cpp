@@ -12,6 +12,7 @@
 #include <vector>
 #include <memory>
 #include <cstddef>
+#include <cstring>
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "wtsapi32.lib")
@@ -338,6 +339,18 @@ bool ValidateExecutablePath(const std::wstring& path) {
     BY_HANDLE_FILE_INFORMATION info{};
     if (!GetFileInformationByHandle(file.get(), &info)) return false;
     if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) return false;
+
+    wchar_t finalPath[MAX_PATH]{};
+    wchar_t expectedPath[MAX_PATH]{};
+    const DWORD finalLength = GetFinalPathNameByHandleW(file.get(), finalPath,
+        static_cast<DWORD>(_countof(finalPath)), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    const DWORD expectedLength = GetFullPathNameW(path.c_str(),
+        static_cast<DWORD>(_countof(expectedPath)), expectedPath, nullptr);
+    if (finalLength == 0 || finalLength >= _countof(finalPath) ||
+        expectedLength == 0 || expectedLength >= _countof(expectedPath)) return false;
+    const wchar_t* normalizedFinal = finalPath;
+    if (wcsncmp(finalPath, L"\\\\?\\", 4) == 0) normalizedFinal += 4;
+    if (CompareStringOrdinal(normalizedFinal, -1, expectedPath, -1, TRUE) != CSTR_EQUAL) return false;
     return VerifySignedExecutable(path);
 }
 
