@@ -42,22 +42,22 @@ Minimum VM matrix:
 
 The test image must include at least two ordinary local accounts: the provisioned owner and a distinct non-owner. Neither account may be an administrator for ordinary interactive-session tests. Use a separate elevated administrator only for installation/provisioning.
 
-## 3. Test harness prerequisite — currently missing
+## 3. Test harness prerequisite — implemented, but not yet VM-validated
 
-The launcher currently exposes a console entry point (`--launch-owner`), not a Windows ServiceMain entry point. Therefore, do not register the launcher executable directly with SCM and assume it is a valid service.
+The launcher exposes a console entry point (`--launch-owner`), not a Windows ServiceMain entry point, so it must not be registered directly with SCM. PR #18 now provides the separate `ycdesk-vm-acceptance-service.exe` host described in Section 4. Its presence satisfies the source-code prerequisite for beginning disposable-VM setup; it does not establish that the SCM or LocalSystem behavior works in practice.
 
-Before privileged VM cases can be run, provide a dedicated test-only LocalSystem service host (or an independently reviewed equivalent) that:
+The host must:
 
 - Is explicitly named and marked as a test harness; it is not installed by the product installer.
 - Starts a fixed, test-build launcher executable in Session 0 under its own LocalSystem token.
 - Does not accept executable paths, arguments, environment variables, owner SIDs, or session IDs from an untrusted caller.
 - Exposes only start/stop/status for the test run; no general-purpose command execution or arbitrary process launch.
 - Stops and waits for its child on SCM stop, service failure, and parent teardown.
-- Logs the child PID, exit code, binary hash, and test correlation ID without logging secrets.
+- Ideally logs the child PID, exit code, binary hash, and test correlation ID without logging secrets. **Not implemented by the current host:** use an independent trusted observer and record this as an outstanding harness-quality gap.
 - Has a protected service binary path and service configuration; tests verify its service DACL and image path.
 - Is compiled and tested separately from the production service. It must never be bundled into a release installer.
 
-If this harness is not available, all LocalSystem-dependent cases below are **BLOCKED**, not passed. Running the executable from an elevated administrator console is not an acceptable substitute.
+The source-level harness is now available, but until its real SCM/LocalSystem behavior is exercised on a disposable VM, all LocalSystem-dependent cases remain **BLOCKED**, not passed. Running the executable from an elevated administrator console is not an acceptable substitute.
 
 ## 4. Test-only LocalSystem service host
 
@@ -80,9 +80,11 @@ sc.exe delete YCDeskVmAcceptanceHost
 
 Before starting, independently verify the service image path, service DACL, directory ACL chain, both executable hashes, and that the service account is LocalSystem. Do not use a service DACL that grants untrusted users SERVICE_CHANGE_CONFIG, WRITE_DAC, WRITE_OWNER, or SERVICE_START/STOP unless that control is explicitly required and reviewed. The host does not self-install or modify SCM configuration.
 
-The host's SCM stop handler terminates and waits for the launcher process. The launcher is responsible for its own kill-on-close Job Object and child process supervision. Verify this behavior in the VM; do not infer successful descendant cleanup from the host's code path alone. The current host does not yet emit a structured audit log or independent binary-hash record, so collect those through a trusted external test observer.
+The host's SCM stop handler signals its service thread; the service thread terminates and waits for the launcher when stop is requested. The host also places the launcher in a kill-on-close Job Object. The launcher is responsible for its own kill-on-close Job Object and UI child supervision. Verify nested Job Object behavior and descendant cleanup in the VM; do not infer successful cleanup from the host's code path alone. Exercise SCM stop during startup, normal running, launcher exit, and forced service-process termination. The current host does not yet emit a structured audit log or independent binary-hash record, so collect those through a trusted external test observer.
 
 The CI `--self-test` only checks the fixed sibling path construction. It does not test SCM registration, LocalSystem token state, WTS APIs, process launch, or desktop interaction.
+
+Additional host-specific negative cases: (a) missing or renamed sibling launcher; (b) inaccessible or replaced host directory; (c) failure to create/configure the Job Object; (d) launcher process creation failure; (e) Job Object assignment failure; (f) `ResumeThread` failure; (g) SCM stop immediately after the service reports RUNNING; (h) launcher exits before or during stop; and (i) forced host termination. Confirm no suspended or orphaned launcher remains. The current host has no structured audit log, so capture PID, exit status, executable hashes, SCM transitions, and timestamps with an independent trusted observer.
 
 ## 5. Build and baseline self-tests
 
