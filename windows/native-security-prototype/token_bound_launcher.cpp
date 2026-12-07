@@ -429,18 +429,20 @@ bool LaunchAndSupervise(const std::wstring& ownerSid, const Identity& expected,
     userToken.reset();
     Handle processHandle(process.hProcess);
     Handle threadHandle(process.hThread);
+    // Assign the still-suspended child to the kill-on-close job before any
+    // later operation can fail, so every subsequent early return kills it.
+    if (!AssignProcessToJobObject(job.get(), processHandle.get())) {
+        TerminateProcess(processHandle.get(), ERROR_ACCESS_DENIED);
+        WaitForSingleObject(processHandle.get(), 5000);
+        std::wcerr << L"DENIED process_job_assignment_failed\n";
+        return false;
+    }
     const bool assignRestored = assignPrivilege.Restore();
     const bool quotaRestored = quotaPrivilege.Restore();
     if (!assignRestored || !quotaRestored) {
         TerminateProcess(processHandle.get(), ERROR_PRIVILEGE_NOT_HELD);
         WaitForSingleObject(processHandle.get(), 5000);
         std::wcerr << L"DENIED process_creation_privilege_restore_failed\n";
-        return false;
-    }
-    if (!AssignProcessToJobObject(job.get(), processHandle.get())) {
-        TerminateProcess(processHandle.get(), ERROR_ACCESS_DENIED);
-        WaitForSingleObject(processHandle.get(), 5000);
-        std::wcerr << L"DENIED process_job_assignment_failed\n";
         return false;
     }
 
