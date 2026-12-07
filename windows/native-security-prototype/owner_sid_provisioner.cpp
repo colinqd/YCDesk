@@ -195,7 +195,7 @@ bool VerifyProtectedRegistryKey(HKEY key) {
         CreateWellKnownSid(WinLocalSystemSid, nullptr, systemBuffer, &systemSize) &&
         CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, adminsBuffer, &adminsSize);
     valid = valid && principalsOk && owner != nullptr &&
-        EqualSid(owner, systemBuffer) && dacl != nullptr &&
+        EqualSid(owner, adminsBuffer) && dacl != nullptr &&
         dacl->AceCount == 2;
 
     bool sawSystem = false;
@@ -248,8 +248,10 @@ bool ApplyProtectedRegistrySecurity(HKEY key) {
 
     BYTE systemBuffer[SECURITY_MAX_SID_SIZE]{};
     DWORD systemSize = sizeof(systemBuffer);
+    BYTE adminsBuffer[SECURITY_MAX_SID_SIZE]{};
+    DWORD adminsSize = sizeof(adminsBuffer);
     const bool systemOk = CreateWellKnownSid(
-        WinLocalSystemSid, nullptr, systemBuffer, &systemSize);
+        WinBuiltinAdministratorsSid, nullptr, adminsBuffer, &adminsSize);
 
     DWORD status = ERROR_INVALID_SECURITY_DESCR;
     if (parsed && systemOk) {
@@ -257,7 +259,7 @@ bool ApplyProtectedRegistrySecurity(HKEY key) {
             key, SE_REGISTRY_KEY,
             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
                 PROTECTED_DACL_SECURITY_INFORMATION,
-            systemBuffer, nullptr, dacl, nullptr);
+            adminsBuffer, nullptr, dacl, nullptr);
     }
     LocalFree(descriptor);
     if (status != ERROR_SUCCESS) {
@@ -283,7 +285,7 @@ bool ReadOwnerRecord(HKEY key, ByteBuffer& ownerSid) {
     type = 0;
     size = 0;
     if (RegQueryValueExW(key, kOwnerSidValue, nullptr, &type, nullptr, &size) != ERROR_SUCCESS ||
-        type != REG_BINARY || size < SECURITY_MIN_LENGTH) {
+        type != REG_BINARY || size < 8) {
         std::wcerr << L"Owner SID value is missing or has the wrong registry type/size.\n";
         return false;
     }
@@ -310,7 +312,13 @@ bool WriteNewOwnerRecord(HKEY key, const ByteBuffer& ownerSid) {
     DWORD size = sizeof(existing);
     const LONG existingOwner = RegQueryValueExW(
         key, kOwnerSidValue, nullptr, &type, existing, &size);
-    if (existingOwner != ERROR_FILE_NOT_FOUND) {
+    DWORD schemaType = 0;
+    DWORD schemaSize = sizeof(DWORD);
+    DWORD schemaValue = 0;
+    const LONG existingSchema = RegQueryValueExW(
+        key, kSchemaValue, nullptr, &schemaType,
+        reinterpret_cast<BYTE*>(&schemaValue), &schemaSize);
+    if (existingOwner != ERROR_FILE_NOT_FOUND || existingSchema != ERROR_FILE_NOT_FOUND) {
         std::wcerr << L"An owner record already exists; replacement is not supported by this prototype.\n";
         return false;
     }
@@ -397,7 +405,7 @@ bool RunSelfTest() {
         return false;
     }
     wchar_t guidText[40]{};
-    if (StringFromGUID2(id, guidText, static_cast<int>(std::size(guidText))) == 0) return false;
+    if (StringFromGUID2(id, guidText, static_cast<int>(_countof(guidText))) == 0) return false;
     const std::wstring path = std::wstring(kOwnerRegistryPath) +
         L"\\PrototypeSelfTest-" + guidText;
 
