@@ -137,7 +137,7 @@ The device-owner identity is an authorization anchor, not a secret. It must be p
 
 An isolated Windows-only prototype now exists at `windows/native-security-prototype/owner_sid_provisioner.cpp`, built as `ycdesk-owner-sid-provisioner.exe`. It provides two narrowly scoped operations:
 
-- `--self-test`: creates a unique temporary HKLM key, applies a protected DACL with exactly LocalSystem and Builtin Administrators allow ACEs, verifies the key owner and exact ACL, writes a schema-versioned binary SID, reads it back, and confirms a `REG_SZ` substitution is rejected.
+- `--self-test`: creates a unique temporary HKLM key, applies a protected DACL with exactly LocalSystem and Builtin Administrators allow ACEs, verifies the key owner and exact ACL, writes a schema-versioned binary SID, reads it back, and confirms rejection of an extra Authenticated Users ACE, a `REG_SZ` substitution, and a malformed binary SID length/sub-authority count.
 - `--provision-current-session-owner --confirm-sid S-1-...`: derives the current process token SID and session ID, requires a non-Session-0 active WTS session, resolves the WTS account name to a SID and requires equality with the process token, requires an interactive typed confirmation, and refuses to overwrite an existing key/record.
 
 The prototype deliberately fails if the elevated process identity differs from the active interactive session identity, which is intended to reject alternate-credential UAC elevation. The registry key is `HKLM\\SOFTWARE\\YCDesk\\Security`; its protected DACL grants `KEY_ALL_ACCESS` only to LocalSystem and Builtin Administrators, and its owner is Builtin Administrators.
