@@ -99,12 +99,56 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
     std::wstring command = L"\"" + launcher + L"\" --launch-owner";
     std::vector<wchar_t> mutableCommand(command.begin(), command.end());
     mutableCommand.push_back(L'\0');
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (!job) {
+        const DWORD error = GetLastError();
+        ReportStatus(SERVICE_STOPPED, error);
+        CloseHandle(g_stopEvent);
+        g_stopEvent = nullptr;
+        return;
+    }
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+        const DWORD error = GetLastError();
+        CloseHandle(job);
+        ReportStatus(SERVICE_STOPPED, error);
+        CloseHandle(g_stopEvent);
+        g_stopEvent = nullptr;
+        return;
+    }
+
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
     if (!CreateProcessW(launcher.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
-            CREATE_UNICODE_ENVIRONMENT, nullptr, directory.c_str(), &startup, &process)) {
+            CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, nullptr, directory.c_str(), &startup, &process)) {
         const DWORD error = GetLastError();
+        CloseHandle(job);
+        ReportStatus(SERVICE_STOPPED, error);
+        CloseHandle(g_stopEvent);
+        g_stopEvent = nullptr;
+        return;
+    }
+    if (!AssignProcessToJobObject(job, process.hProcess)) {
+        const DWORD error = GetLastError();
+        TerminateProcess(process.hProcess, error);
+        WaitForSingleObject(process.hProcess, 10000);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        CloseHandle(job);
+        ReportStatus(SERVICE_STOPPED, error);
+        CloseHandle(g_stopEvent);
+        g_stopEvent = nullptr;
+        return;
+    }
+    if (ResumeThread(process.hThread) == static_cast<DWORD>(-1)) {
+        const DWORD error = GetLastError();
+        TerminateProcess(process.hProcess, error);
+        WaitForSingleObject(process.hProcess, 10000);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        CloseHandle(job);
         ReportStatus(SERVICE_STOPPED, error);
         CloseHandle(g_stopEvent);
         g_stopEvent = nullptr;
@@ -116,14 +160,15 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 
     HANDLE waits[] = { g_stopEvent, g_childProcess };
     const DWORD wait = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
-    if (wait == WAIT_OBJECT_0) {
-        // Stopping the host terminates the launcher; its job handle closure
-        // must terminate the exact UI process tree.
-        if (WaitForSingleObject(g_childProcess, 0) == WAIT_TIMEOUT) {
-            TerminateProcess(g_childProcess, ERROR_PROCESS_ABORTED);
-            WaitForSingleObject(g_childProcess, 10000);
-        }
+    // Any wait result other than normal child termination is treated as a
+    // teardown request. Closing the host job also kills the launcher if the
+    // service process exits unexpectedly after this point.
+    if (wait != WAIT_OBJECT_0 + 1 &&
+        WaitForSingleObject(g_childProcess, 0) == WAIT_TIMEOUT) {
+        TerminateProcess(g_childProcess, ERROR_PROCESS_ABORTED);
+        WaitForSingleObject(g_childProcess, 10000);
     }
+    CloseHandle(job);
 
     DWORD childExit = 0;
     GetExitCodeProcess(g_childProcess, &childExit);
