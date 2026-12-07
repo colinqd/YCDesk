@@ -277,7 +277,7 @@ bool IsWellFormedSidBuffer(const ByteBuffer& bytes) {
         static_cast<size_t>(subAuthorityCount) * sizeof(DWORD);
     return bytes.size() == expectedSize && IsValidSid(
         const_cast<BYTE*>(bytes.data())) == TRUE &&
-        GetLengthSid(const_cast<BYTE*>(bytes.data())) == bytes.size();
+        static_cast<size_t>(GetLengthSid(const_cast<BYTE*>(bytes.data()))) == bytes.size();
 }
 
 bool ReadOwnerRecord(HKEY key, ByteBuffer& ownerSid) {
