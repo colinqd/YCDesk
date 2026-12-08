@@ -137,17 +137,10 @@ bool IsTrustedDirectoryPrincipal(PSID sid) {
            IsTrustedInstallerSid(sid);
 }
 
-bool HasSafeFileAcl(HANDLE handle) {
-    PSID owner = nullptr;
-    PACL dacl = nullptr;
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    const DWORD result = GetSecurityInfo(handle, SE_FILE_OBJECT,
-        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-        &owner, nullptr, &dacl, nullptr, &descriptor);
-    if (result != ERROR_SUCCESS || !descriptor) return false;
+bool HasSafeAcl(PSID owner, PACL dacl) {
+    if (!owner || !IsTrustedDirectoryPrincipal(owner) || !dacl ||
+        !IsValidAcl(dacl)) return false;
 
-    bool valid = owner && IsTrustedDirectoryPrincipal(owner) &&
-        dacl && IsValidAcl(dacl) != FALSE;
     const DWORD writeMask = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA |
         FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC | WRITE_OWNER |
         FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_DELETE_CHILD |
@@ -159,28 +152,36 @@ bool HasSafeFileAcl(HANDLE handle) {
         FILE_ALL_ACCESS
     };
 
-    if (valid) {
-        for (DWORD index = 0; index < dacl->AceCount; ++index) {
-            void* rawAce = nullptr;
-            if (!GetAce(dacl, index, &rawAce) || !rawAce) { valid = false; break; }
-            auto* header = static_cast<ACE_HEADER*>(rawAce);
-            if (header->AceType == ACCESS_DENIED_ACE_TYPE) continue;
-            if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) { valid = false; break; }
-            auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(rawAce);
-            PSID trustee = reinterpret_cast<PSID>(&ace->SidStart);
-            if (!IsValidSid(trustee)) { valid = false; break; }
-            ACCESS_MASK mapped = ace->Mask;
-            MapGenericMask(&mapped, &mapping);
-            if ((mapped & writeMask) != 0 && !IsTrustedDirectoryPrincipal(trustee)) {
-                valid = false;
-                break;
-            }
+    for (DWORD index = 0; index < dacl->AceCount; ++index) {
+        void* rawAce = nullptr;
+        if (!GetAce(dacl, index, &rawAce) || !rawAce) return false;
+        auto* header = static_cast<ACE_HEADER*>(rawAce);
+        if (header->AceType == ACCESS_DENIED_ACE_TYPE) continue;
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) return false;
+        auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(rawAce);
+        PSID trustee = reinterpret_cast<PSID>(&ace->SidStart);
+        if (!IsValidSid(trustee)) return false;
+        ACCESS_MASK mapped = ace->Mask;
+        MapGenericMask(&mapped, &mapping);
+        if ((mapped & writeMask) != 0 && !IsTrustedDirectoryPrincipal(trustee)) {
+            return false;
         }
     }
-    if (descriptor) LocalFree(descriptor);
-    return valid;
+    return true;
 }
 
+bool HasSafeFileAcl(HANDLE handle) {
+    PSID owner = nullptr;
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    const DWORD result = GetSecurityInfo(handle, SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        &owner, nullptr, &dacl, nullptr, &descriptor);
+    if (result != ERROR_SUCCESS || !descriptor) return false;
+    const bool valid = HasSafeAcl(owner, dacl);
+    LocalFree(descriptor);
+    return valid;
+}
 bool OpenAndLockPathComponent(const std::wstring& path, bool directory,
         HandleLocks& locks, std::wstring* finalPath = nullptr) {
     const DWORD flags = FILE_FLAG_OPEN_REPARSE_POINT |
@@ -407,7 +408,27 @@ int SelfTest() {
     if (tempLength == 0 || tempLength >= tempPath.size()) return 6;
     HandleLocks tempLocks;
     if (ValidatePathChain(std::wstring(tempPath.data(), tempLength), tempLocks)) return 7;
-    std::wcout << L"SELF_TEST_PASS fixed_program_files_harness_root rejects_untrusted_temp_acl service_name="
+
+    BYTE systemSid[SECURITY_MAX_SID_SIZE]{};
+    DWORD systemSidSize = sizeof(systemSid);
+    BYTE usersSid[SECURITY_MAX_SID_SIZE]{};
+    DWORD usersSidSize = sizeof(usersSid);
+    if (!CreateWellKnownSid(WinLocalSystemSid, nullptr, systemSid, &systemSidSize) ||
+        !CreateWellKnownSid(WinBuiltinUsersSid, nullptr, usersSid, &usersSidSize)) return 8;
+
+    BYTE unsafeAclBuffer[1024]{};
+    auto* unsafeAcl = reinterpret_cast<PACL>(unsafeAclBuffer);
+    if (!InitializeAcl(unsafeAcl, sizeof(unsafeAclBuffer), ACL_REVISION) ||
+        !AddAccessAllowedAce(unsafeAcl, ACL_REVISION, FILE_GENERIC_WRITE, usersSid)) return 9;
+    if (HasSafeAcl(systemSid, unsafeAcl)) return 10;
+
+    BYTE safeAclBuffer[1024]{};
+    auto* safeAcl = reinterpret_cast<PACL>(safeAclBuffer);
+    if (!InitializeAcl(safeAcl, sizeof(safeAclBuffer), ACL_REVISION) ||
+        !AddAccessAllowedAce(safeAcl, ACL_REVISION, FILE_ALL_ACCESS, systemSid)) return 11;
+    if (!HasSafeAcl(systemSid, safeAcl)) return 12;
+
+    std::wcout << L"SELF_TEST_PASS fixed_program_files_harness_root rejects_untrusted_temp_acl rejects_users_write_ace accepts_system_acl service_name="
                << kServiceName << L"\n";
     return 0;
 }
