@@ -146,7 +146,7 @@ bool HasSafeFileAcl(HANDLE handle) {
     if (result != ERROR_SUCCESS || !descriptor) return false;
 
     bool valid = owner && IsTrustedDirectoryPrincipal(owner) &&
-        dacl && !IsValidAcl(dacl) == false;
+        dacl && IsValidAcl(dacl) != FALSE;
     const DWORD writeMask = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA |
         FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC | WRITE_OWNER |
         FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_DELETE_CHILD |
@@ -229,8 +229,14 @@ bool ValidatePathChain(const std::wstring& path, HandleLocks& locks) {
         const size_t end = normalized.find_first_of(L"\\/", position);
         const bool last = end == std::wstring::npos;
         current += normalized.substr(position, last ? std::wstring::npos : end - position);
-        if (!OpenAndLockPathComponent(current, !last, locks)) return false;
-        if (last) break;
+        std::wstring finalPath;
+        if (!OpenAndLockPathComponent(current, !last, locks, last ? &finalPath : nullptr)) return false;
+        if (last) {
+            const wchar_t* normalizedFinal = finalPath.c_str();
+            if (wcsncmp(normalizedFinal, L"\\\\?\\", 4) == 0) normalizedFinal += 4;
+            if (CompareStringOrdinal(normalizedFinal, -1, normalized.c_str(), -1, TRUE) != CSTR_EQUAL) return false;
+            break;
+        }
         current += L"\\";
         position = end + 1;
     }
@@ -261,7 +267,6 @@ bool ValidateHarnessTrust(std::wstring& launcher, std::wstring& directory,
     if (CompareStringOrdinal(module.data(), static_cast<int>(length),
             expectedHost.c_str(), -1, TRUE) != CSTR_EQUAL) return false;
 
-    std::wstring actualFinal;
     if (!ValidatePathChain(expectedHost, locks) ||
         !ValidatePathChain(expectedLauncher, locks)) return false;
 
