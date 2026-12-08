@@ -42,24 +42,64 @@ Minimum VM matrix:
 
 The test image must include at least two ordinary local accounts: the provisioned owner and a distinct non-owner. Neither account may be an administrator for ordinary interactive-session tests. Use a separate elevated administrator only for installation/provisioning.
 
-## 3. Test harness prerequisite — currently missing
+## 3. Test harness prerequisite — implemented, but not yet VM-validated
 
-The launcher currently exposes a console entry point (`--launch-owner`), not a Windows ServiceMain entry point. Therefore, do not register the launcher executable directly with SCM and assume it is a valid service.
+The launcher exposes a console entry point (`--launch-owner`), not a Windows ServiceMain entry point, so it must not be registered directly with SCM. PR #18 now provides the separate `ycdesk-vm-acceptance-service.exe` host described in Section 4. Its presence satisfies the source-code prerequisite for beginning disposable-VM setup; it does not establish that the SCM or LocalSystem behavior works in practice.
 
-Before privileged VM cases can be run, provide a dedicated test-only LocalSystem service host (or an independently reviewed equivalent) that:
+The host must:
 
 - Is explicitly named and marked as a test harness; it is not installed by the product installer.
 - Starts a fixed, test-build launcher executable in Session 0 under its own LocalSystem token.
 - Does not accept executable paths, arguments, environment variables, owner SIDs, or session IDs from an untrusted caller.
 - Exposes only start/stop/status for the test run; no general-purpose command execution or arbitrary process launch.
 - Stops and waits for its child on SCM stop, service failure, and parent teardown.
-- Logs the child PID, exit code, binary hash, and test correlation ID without logging secrets.
+- Ideally logs the child PID, exit code, binary hash, and test correlation ID without logging secrets. **Not implemented by the current host:** use an independent trusted observer and record this as an outstanding harness-quality gap.
 - Has a protected service binary path and service configuration; tests verify its service DACL and image path.
 - Is compiled and tested separately from the production service. It must never be bundled into a release installer.
 
-If this harness is not available, all LocalSystem-dependent cases below are **BLOCKED**, not passed. Running the executable from an elevated administrator console is not an acceptable substitute.
+The source-level harness is now available, but until its real SCM/LocalSystem behavior is exercised on a disposable VM, all LocalSystem-dependent cases remain **BLOCKED**, not passed. Running the executable from an elevated administrator console is not an acceptable substitute.
 
-## 4. Build and baseline self-tests
+## 4. Test-only LocalSystem service host
+
+The isolated test host is built as `ycdesk-vm-acceptance-service.exe`. It is a Windows ServiceMain executable named `YCDeskVmAcceptanceHost`, validates that its own process token is LocalSystem in Session 0, and starts only the fixed sibling `ycdesk-token-bound-launcher.exe --launch-owner`. It accepts no runtime arguments except `--self-test`; it has no install command, no general-purpose process interface, and is not referenced by any product packaging target.
+
+The service host is deliberately a **test harness**, not a production service. Install it only in a disposable VM from a protected directory (for example, `C:\Program Files\YCDesk-VM-Harness`) whose ACL grants write access only to SYSTEM and Administrators. Copy the matching launcher beside it. The launcher still resolves the signed UI under `%ProgramFiles%\YCDesk\YCDesk.exe`; the harness directory is separate.
+
+Example elevated VM setup after copying the exact test-build binaries into that protected directory:
+
+```powershell
+$hostPath = "C:\Program Files\YCDesk-VM-Harness\ycdesk-vm-acceptance-service.exe"
+sc.exe create YCDeskVmAcceptanceHost binPath= "`"$hostPath`"" start= demand obj= LocalSystem
+sc.exe qc YCDeskVmAcceptanceHost
+sc.exe sdshow YCDeskVmAcceptanceHost
+sc.exe start YCDeskVmAcceptanceHost
+sc.exe query YCDeskVmAcceptanceHost
+sc.exe stop YCDeskVmAcceptanceHost
+sc.exe delete YCDeskVmAcceptanceHost
+```
+
+Before starting, independently verify the service image path, service DACL, directory ACL chain, both executable hashes, and that the service account is LocalSystem. Do not use a service DACL that grants untrusted users SERVICE_CHANGE_CONFIG, WRITE_DAC, WRITE_OWNER, or SERVICE_START/STOP unless that control is explicitly required and reviewed. The host does not self-install or modify SCM configuration.
+
+The host's SCM stop handler signals its service thread; the service thread terminates and waits for the launcher when stop is requested. The host also places the launcher in a kill-on-close Job Object. The launcher is responsible for its own kill-on-close Job Object and UI child supervision. Verify nested Job Object behavior and descendant cleanup in the VM; do not infer successful cleanup from the host's code path alone. If `AssignProcessToJobObject` fails, the launcher has not entered the host Job Object: the host keeps its primary thread suspended, repeatedly requests process termination, and does not release the process handle or report `SERVICE_STOPPED` until the process handle is signaled. In this branch, closing the empty Job Object is not treated as a child-cleanup guarantee. This deliberately favors preventing an untracked launcher from running over a prompt service stop; exercise this failure path under a debugger or fault-injection build in the disposable VM. Exercise SCM stop during normal running, launcher exit, and forced service-process termination. During `SERVICE_START_PENDING`, the host advertises no accepted controls (as required by the SCM service-state contract), so `sc.exe stop` is expected to be rejected rather than delivered to the handler. Test this explicitly: issue a stop while the service is start-pending, record the SCM response, verify the host either reaches RUNNING or reports a startup failure, and then stop it after RUNNING. Do not describe this as a successful in-process startup-cancellation test; startup cancellation would require a separately designed cancellation mechanism. The current host does not yet emit a structured audit log or independent binary-hash record, so collect those through a trusted external test observer.
+
+The CI `--self-test` checks fixed Program Files harness paths, verifies that a user-writable temporary path is rejected, rejects a synthetic DACL granting `FILE_GENERIC_WRITE` to the built-in Users group, and accepts a synthetic SYSTEM-only write DACL. It does not test SCM registration, LocalSystem token state, WTS APIs, process launch, or desktop interaction.
+
+**Harness path trust enforcement (source implemented; VM verification pending):** the host now resolves a fixed `%ProgramFiles%\\YCDesk-VM-Harness` root through `SHGetKnownFolderPath`; it rejects a host image outside that exact root, walks and opens every path component (including the volume root) with reparse-point opening semantics, rejects reparse points, checks each component's owner and DACL, rejects write-capable allow ACEs for principals other than SYSTEM, Administrators, and TrustedInstaller, verifies final canonical file paths, and retains read-only-sharing handles for the directory chain and both executables until the launcher has been opened by `CreateProcessW`. The CI self-test also checks that an untrusted temporary-directory ACL is rejected. This is a conservative ACL allow-list, not a complete Windows effective-access engine: unusual/object/callback ACE layouts fail closed; filesystem filter drivers, privileged administrators, pre-existing kernel-level access, and actual service image registration still require VM review. The file-handle sharing locks reduce path replacement/rename races during launch, but do not constitute a kernel-level CreateProcess-by-handle primitive. Real VM negative tests for ACL changes, reparse points, rename/replacement races, and the SCM-registered image path remain mandatory.
+
+
+Additional host-specific negative cases: (a) missing or renamed sibling launcher; (b) inaccessible or replaced host directory; (c) failure to create/configure the Job Object; (d) launcher process creation failure; (e) Job Object assignment failure; (f) `ResumeThread` failure; (g) SCM stop immediately after the service reports RUNNING; (h) launcher exits before or during stop; and (i) forced host termination. Confirm no suspended or orphaned launcher remains. The current host has no structured audit log, so capture PID, exit status, executable hashes, SCM transitions, and timestamps with an independent trusted observer.
+
+Before installing or starting the test service, run the read-only preflight collector from an elevated PowerShell window after copying the exact build outputs into the protected harness directory:
+
+```powershell
+.\windows\native-security-prototype\Test-YCDeskVmHarnessPreflight.ps1 `
+  -HarnessDirectory "C:\Program Files\YCDesk-VM-Harness" `
+  -OutputPath ".\evidence\ycdesk-vm-harness-preflight.json"
+```
+
+The report records OS/build metadata, executable SHA-256 hashes, Authenticode summaries, the harness directory and each parent directory's SDDL/reparse-point status, and existing SCM configuration/security descriptor. It still does not calculate effective access from inherited ACEs or prove that untrusted principals cannot write/delete through another path; that remains an independent review gate. The collector creates the output directory when it does not already exist and rejects service names containing characters outside a conservative allowlist. It does not change SCM state or ACLs. Review the full parent-directory ACL chain and effective access separately; the script deliberately labels these as review-required rather than asserting a security PASS. Treat the report as restricted test evidence and redact machine-specific identifiers before sharing it.
+
+## 5. Build and baseline self-tests
 
 On the VM, build from the exact candidate commit with Visual Studio 2022 C++ tools and CMake 3.20+:
 
@@ -219,6 +259,7 @@ Do not include passwords, DPAPI plaintext, signaling tokens, pipe keys, private 
 The native boundary is not eligible for production integration until all applicable items are closed:
 
 - [ ] Test-only LocalSystem service host is implemented and reviewed.
+- [ ] Test harness host/launcher path trust is enforced in code (not merely described by preflight evidence); parent-directory replacement and reparse-point attacks are rejected.
 - [ ] LS-01 through LS-15 pass on each supported Windows build.
 - [ ] SES lifecycle cases pass using event-driven service notifications, not periodic polling.
 - [ ] One-owner / one-interactive-session policy is enforced; multiple clients are tested only inside that same session.
