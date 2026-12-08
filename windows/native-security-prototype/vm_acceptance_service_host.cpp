@@ -403,7 +403,7 @@ int SelfTest() {
     if (launcher.find(L"ycdesk-token-bound-launcher.exe") == std::wstring::npos) return 4;
     if (directory.empty()) return 5;
     std::wcout << L"SELF_TEST_PASS fixed_program_files_harness_root service_name="
-               << kServiceName << L"\\n";
+               << kServiceName << L"\n";
     return 0;
 }
 } // namespace
