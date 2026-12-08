@@ -7,6 +7,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <cwchar>
 
 #pragma comment(lib, "advapi32.lib")
 
@@ -221,6 +222,7 @@ bool ValidatePathChain(const std::wstring& path, HandleLocks& locks) {
         (normalized[2] != L'\\' && normalized[2] != L'/')) return false;
 
     std::wstring current = normalized.substr(0, 3);
+    if (!OpenAndLockPathComponent(current, true, locks)) return false;
     size_t position = 3;
     while (position < normalized.size()) {
         while (position < normalized.size() &&
