@@ -1,5 +1,8 @@
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
+#include <aclapi.h>
+#include <shlobj.h>
+#include <sddl.h>
 #include <winsvc.h>
 #include <iostream>
 #include <string>
@@ -101,15 +104,170 @@ void TerminateUnassignedProcessAndWait(HANDLE process, DWORD exitCode) {
     }
 }
 
-bool GetSiblingLauncher(std::wstring& launcher, std::wstring& directory) {
-    std::vector<wchar_t> module(32768);
-    const DWORD length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
-    if (length == 0 || length >= module.size()) return false;
-    std::wstring host(module.data(), length);
-    const size_t slash = host.find_last_of(L"\\/");
-    if (slash == std::wstring::npos) return false;
-    directory = host.substr(0, slash);
+class HandleLocks {
+public:
+    HandleLocks() = default;
+    HandleLocks(const HandleLocks&) = delete;
+    HandleLocks& operator=(const HandleLocks&) = delete;
+    ~HandleLocks() { for (HANDLE handle : handles_) if (handle) CloseHandle(handle); }
+    void Add(HANDLE handle) { handles_.push_back(handle); }
+private:
+    std::vector<HANDLE> handles_;
+};
+
+bool IsTrustedInstallerSid(PSID sid) {
+    PSID trustedInstaller = nullptr;
+    if (!ConvertStringSidToSidW(
+            L"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            &trustedInstaller)) return false;
+    const bool matches = EqualSid(sid, trustedInstaller) != FALSE;
+    LocalFree(trustedInstaller);
+    return matches;
+}
+
+bool IsTrustedDirectoryPrincipal(PSID sid) {
+    BYTE systemBuffer[SECURITY_MAX_SID_SIZE]{};
+    BYTE adminsBuffer[SECURITY_MAX_SID_SIZE]{};
+    DWORD systemSize = sizeof(systemBuffer), adminsSize = sizeof(adminsBuffer);
+    return (CreateWellKnownSid(WinLocalSystemSid, nullptr, systemBuffer, &systemSize) &&
+            EqualSid(sid, systemBuffer)) ||
+           (CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, adminsBuffer, &adminsSize) &&
+            EqualSid(sid, adminsBuffer)) ||
+           IsTrustedInstallerSid(sid);
+}
+
+bool HasSafeFileAcl(HANDLE handle) {
+    PSID owner = nullptr;
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    const DWORD result = GetSecurityInfo(handle, SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        &owner, nullptr, &dacl, nullptr, &descriptor);
+    if (result != ERROR_SUCCESS || !descriptor) return false;
+
+    bool valid = owner && IsTrustedDirectoryPrincipal(owner) &&
+        dacl && !IsValidAcl(dacl) == false;
+    const DWORD writeMask = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA |
+        FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC | WRITE_OWNER |
+        FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_DELETE_CHILD |
+        GENERIC_WRITE | GENERIC_ALL;
+    GENERIC_MAPPING mapping{
+        FILE_GENERIC_READ,
+        FILE_GENERIC_WRITE,
+        FILE_GENERIC_EXECUTE,
+        FILE_ALL_ACCESS
+    };
+
+    if (valid) {
+        for (DWORD index = 0; index < dacl->AceCount; ++index) {
+            void* rawAce = nullptr;
+            if (!GetAce(dacl, index, &rawAce) || !rawAce) { valid = false; break; }
+            auto* header = static_cast<ACE_HEADER*>(rawAce);
+            if (header->AceType == ACCESS_DENIED_ACE_TYPE) continue;
+            if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) { valid = false; break; }
+            auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(rawAce);
+            PSID trustee = reinterpret_cast<PSID>(&ace->SidStart);
+            if (!IsValidSid(trustee)) { valid = false; break; }
+            ACCESS_MASK mapped = ace->Mask;
+            MapGenericMask(&mapped, &mapping);
+            if ((mapped & writeMask) != 0 && !IsTrustedDirectoryPrincipal(trustee)) {
+                valid = false;
+                break;
+            }
+        }
+    }
+    if (descriptor) LocalFree(descriptor);
+    return valid;
+}
+
+bool OpenAndLockPathComponent(const std::wstring& path, bool directory,
+        HandleLocks& locks, std::wstring* finalPath = nullptr) {
+    const DWORD flags = FILE_FLAG_OPEN_REPARSE_POINT |
+        (directory ? FILE_FLAG_BACKUP_SEMANTICS : FILE_ATTRIBUTE_NORMAL);
+    HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES | READ_CONTROL,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, flags, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle, &info) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+        (((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) != directory) ||
+        !HasSafeFileAcl(handle)) {
+        CloseHandle(handle);
+        return false;
+    }
+
+    if (finalPath) {
+        std::vector<wchar_t> buffer(32768);
+        const DWORD length = GetFinalPathNameByHandleW(handle, buffer.data(),
+            static_cast<DWORD>(buffer.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+        if (length == 0 || length >= buffer.size()) {
+            CloseHandle(handle);
+            return false;
+        }
+        *finalPath = std::wstring(buffer.data(), length);
+    }
+    locks.Add(handle);
+    return true;
+}
+
+bool ValidatePathChain(const std::wstring& path, HandleLocks& locks) {
+    std::vector<wchar_t> full(32768);
+    const DWORD length = GetFullPathNameW(path.c_str(), static_cast<DWORD>(full.size()),
+        full.data(), nullptr);
+    if (length == 0 || length >= full.size()) return false;
+    const std::wstring normalized(full.data(), length);
+    if (normalized.size() < 3 || normalized[1] != L':' ||
+        (normalized[2] != L'\\' && normalized[2] != L'/')) return false;
+
+    std::wstring current = normalized.substr(0, 3);
+    size_t position = 3;
+    while (position < normalized.size()) {
+        while (position < normalized.size() &&
+            (normalized[position] == L'\\' || normalized[position] == L'/')) ++position;
+        if (position >= normalized.size()) break;
+        const size_t end = normalized.find_first_of(L"\\/", position);
+        const bool last = end == std::wstring::npos;
+        current += normalized.substr(position, last ? std::wstring::npos : end - position);
+        if (!OpenAndLockPathComponent(current, !last, locks)) return false;
+        if (last) break;
+        current += L"\\";
+        position = end + 1;
+    }
+    return true;
+}
+
+bool GetFixedHarnessPaths(std::wstring& host, std::wstring& launcher,
+        std::wstring& directory) {
+    PWSTR programFiles = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DEFAULT,
+            nullptr, &programFiles)) || !programFiles) return false;
+    directory = std::wstring(programFiles) + L"\\YCDesk-VM-Harness";
+    CoTaskMemFree(programFiles);
+    host = directory + L"\\ycdesk-vm-acceptance-service.exe";
     launcher = directory + L"\\ycdesk-token-bound-launcher.exe";
+    return true;
+}
+
+bool ValidateHarnessTrust(std::wstring& launcher, std::wstring& directory,
+        HandleLocks& locks) {
+    std::wstring expectedHost, expectedLauncher;
+    if (!GetFixedHarnessPaths(expectedHost, expectedLauncher, directory)) return false;
+
+    std::vector<wchar_t> module(32768);
+    const DWORD length = GetModuleFileNameW(nullptr, module.data(),
+        static_cast<DWORD>(module.size()));
+    if (length == 0 || length >= module.size()) return false;
+    if (CompareStringOrdinal(module.data(), static_cast<int>(length),
+            expectedHost.c_str(), -1, TRUE) != CSTR_EQUAL) return false;
+
+    std::wstring actualFinal;
+    if (!ValidatePathChain(expectedHost, locks) ||
+        !ValidatePathChain(expectedLauncher, locks)) return false;
+
+    // Keep all directory and executable handles open with sharing limited to
+    // read access until CreateProcessW has opened the validated launcher.
+    launcher = expectedLauncher;
     return true;
 }
 
@@ -130,8 +288,9 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
     }
 
     std::wstring launcher, directory;
-    if (!GetSiblingLauncher(launcher, directory)) {
-        ReportStatus(SERVICE_STOPPED, ERROR_BAD_PATHNAME);
+    HandleLocks trustedPathLocks;
+    if (!ValidateHarnessTrust(launcher, directory, trustedPathLocks)) {
+        ReportStatus(SERVICE_STOPPED, ERROR_ACCESS_DENIED);
         CloseHandle(g_stopEvent);
         g_stopEvent = nullptr;
         return;
@@ -231,12 +390,13 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 }
 
 int SelfTest() {
-    std::wstring launcher, directory;
-    if (!GetSiblingLauncher(launcher, directory)) return 2;
-    if (launcher.find(L"ycdesk-token-bound-launcher.exe") == std::wstring::npos) return 3;
-    if (directory.empty()) return 4;
-    std::wcout << L"SELF_TEST_PASS fixed_sibling_launcher_path service_name="
-               << kServiceName << L"\n";
+    std::wstring host, launcher, directory;
+    if (!GetFixedHarnessPaths(host, launcher, directory)) return 2;
+    if (host.find(L"ycdesk-vm-acceptance-service.exe") == std::wstring::npos) return 3;
+    if (launcher.find(L"ycdesk-token-bound-launcher.exe") == std::wstring::npos) return 4;
+    if (directory.empty()) return 5;
+    std::wcout << L"SELF_TEST_PASS fixed_program_files_harness_root service_name="
+               << kServiceName << L"\\n";
     return 0;
 }
 } // namespace
