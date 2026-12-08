@@ -215,6 +215,20 @@ The standalone prototype must be tested on Windows CI and on a real LocalSystem 
 
 Do not wire the launcher into `handleUserLogon()` until the standalone prototype passes the token, path, handle-inheritance, and lifecycle tests. Once integrated, replace the current `exec()` path atomically; do not leave a fallback branch that launches Electron from Session 0. The Node session monitor may request a refresh, but only the native launcher may decide whether the token-bound launch is authorized.
 
+### 4.4.1 Token-bound launcher prototype status
+
+An isolated executable now exists at windows/native-security-prototype/token_bound_launcher.cpp, built as ycdesk-token-bound-launcher.exe. It is deliberately not wired into service-daemon.js or handleUserLogon().
+
+- --self-test checks independent changes to User SID, Logon SID, Session ID, and Authentication LUID, plus strict 64-hex signer-certificate SHA-256 thumbprint parsing.
+- --launch-owner requires a LocalSystem process in Session 0, reads the protected owner SID record, selects exactly one active non-Session-0 owner session from WTS token identities, and keeps the selected primary token handle.
+- The executable path is fixed to %ProgramFiles%\YCDesk\YCDesk.exe; there are no caller-supplied path, command line, working directory, token, or environment parameters.
+- Authenticode verification requires a compile-time SHA-256 thumbprint pin for the signing certificate. The default CMake pin is empty, which makes the executable refuse to launch. Do not configure a production pin until the release signing certificate and rotation procedure are formally established.
+- The process is created with CreateProcessAsUserW, a token-derived environment block, winsta0\default, a fixed install working directory, and handle inheritance disabled (bInheritHandles=FALSE). It is created suspended and assigned to a JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE job before later fallible steps. The launcher opens the created process token and verifies the same four-field identity tuple, revalidates the complete WTS owner-session set, and only then resumes the child. Launcher/service teardown closes the job and terminates the UI process tree.
+- SeTcbPrivilege is re-enabled only for WTS token/session revalidation and restored after each check. SeAssignPrimaryTokenPrivilege and SeIncreaseQuotaPrivilege are restored immediately after process creation.
+- The launcher retains the exact child process handle and periodically re-enumerates active owner sessions at approximately one-second intervals. If the four-field identity tuple or unique-owner-session condition changes, it terminates that exact child. This polling is prototype-only; production must use event-driven service session-change notifications to meet the immediate revocation policy.
+
+This is a prototype, not an approved production launcher. The current path validation rejects a final-component reparse point and compares the opened file's final canonical path, but the complete Program Files/YCDesk directory owner and DACL policy still requires explicit validation. Hosted CI only compiles the launcher and runs pure self-tests; it does not execute the LocalSystem/WTS/CreateProcessAsUser path. The empty signer pin means CI cannot accidentally launch a test binary. Real LocalSystem VM tests must cover signer pinning, protected installation ACLs, token privileges, environment/desktop creation, logoff and session-reuse races, process termination, and supported Windows versions before production integration.
+
 ## 5. Helper-to-Node application protocol
 
 Preserve the existing Electron-to-service wire protocol initially so that the client does not need a simultaneous migration. The helper owns the OS pipe and validates the existing HMAC handshake and binary frame structure before translating requests into the private stdio protocol.
