@@ -402,7 +402,12 @@ int SelfTest() {
     if (host.find(L"ycdesk-vm-acceptance-service.exe") == std::wstring::npos) return 3;
     if (launcher.find(L"ycdesk-token-bound-launcher.exe") == std::wstring::npos) return 4;
     if (directory.empty()) return 5;
-    std::wcout << L"SELF_TEST_PASS fixed_program_files_harness_root service_name="
+    std::vector<wchar_t> tempPath(32768);
+    const DWORD tempLength = GetTempPathW(static_cast<DWORD>(tempPath.size()), tempPath.data());
+    if (tempLength == 0 || tempLength >= tempPath.size()) return 6;
+    HandleLocks tempLocks;
+    if (ValidatePathChain(std::wstring(tempPath.data(), tempLength), tempLocks)) return 7;
+    std::wcout << L"SELF_TEST_PASS fixed_program_files_harness_root rejects_untrusted_temp_acl service_name="
                << kServiceName << L"\n";
     return 0;
 }
