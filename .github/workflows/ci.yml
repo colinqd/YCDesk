@@ -74,6 +74,8 @@ jobs:
         run: .\\build\\native-security-prototype\\Release\\ycdesk-owner-sid-provisioner.exe --self-test
       - name: Run native WTS token identity self-test
         run: .\\build\\native-security-prototype\\Release\\ycdesk-wts-token-prototype.exe --self-test
+      - name: Run native token-bound launcher self-test
+        run: .\\build\\native-security-prototype\\Release\\ycdesk-token-bound-launcher.exe --self-test
       - name: Build and stage Windows Credential Provider
         run: node windows/build-credential-provider.js
       - name: Run Windows unit tests
