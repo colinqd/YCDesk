@@ -1,8 +1,10 @@
 # YCDesk v0.3 Windows Native Security VM Acceptance Plan
 
 Status: **test plan only; no production approval**  
-Applies to: PR #14–#16 native Windows security prototypes  
-Baseline: `security/v0.3-phase1.7-token-bound-native-launcher`  
+Applies to: stacked native Windows security prototypes through PR #18  
+Candidate baseline: `security/v0.3-phase1.9-local-system-vm-harness` at `8203500c0873f4eabbef6acdfbd69ee91c4955d9`  
+Tracking: [Issue #19 — disposable Windows VM acceptance](https://github.com/colinqd/YCDesk/issues/19)  
+Integration status: PR #16, #17, and #18 are merged into their respective stacked security branches; PR #14 and #15 remain open. None of these changes has been merged to `main`.  
 Policy: one provisioned device owner and at most one authorized interactive logon session per device. Multiple YCDesk client connections are permitted only inside that same authorized logon session.
 
 ## 1. Purpose and release boundary
@@ -11,7 +13,7 @@ This plan converts the prototype's unverified Windows operating-system assumptio
 
 Passing this plan is necessary, but not by itself sufficient, for production integration. Until all mandatory cases pass on supported Windows builds:
 
-- Keep PRs #14–#16 Draft and unmerged.
+- Keep the native Windows security prototype out of production integration. PR #14 and #15 remain open; PR #16–#18 are integrated only into the stacked security branches, not `main`.
 - Do not connect `ycdesk-token-bound-launcher.exe` to `service-daemon.js`, Electron, the installer, or the existing production launch path.
 - Keep the signer pin empty in ordinary CI builds.
 - Do not enable a permissive fallback to the current Node/Electron launch path.
